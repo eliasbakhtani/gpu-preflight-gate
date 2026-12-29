@@ -1,0 +1,253 @@
+# Declarative Pre-Flight Rulebook
+# Schema Version 1 — Synthetic Rules Derived from Public Specifications:
+# - NVIDIA Xid Errors Documentation (public)
+# - Linux pciutils / lspci -vv PCIe Gen5 link speed & width fields (public)
+# - IPMI 2.0 / ipmitool SEL & SDR sensor threshold states (public)
+# - Linux ethtool -m / SFF-8636 DOM optical power, temp & link BER thresholds (public)
+
+schema_version = 1
+expected_gpu_count = 8
+flapping_window_seconds = 3600
+flapping_threshold = 3
+
+# Declarative optical thresholds (auditable in rulebook SHA-256, never hardcoded)
+optical_rx_min_dbm = -12.0
+optical_ber_max = 1.0e-6
+
+# Publicly documented Xid codes recognized by this rulebook.
+# Any Xid code outside this allowlist triggers fail-closed ESCALATE_UNKNOWN_FAULT.
+# Xid 149 (NVLink NETIR_LINK_EVT) is intentionally omitted here to test allowlist
+# gating when driver releases introduce codes ahead of rulebook updates.
+known_xid_codes = [13, 31, 43, 45, 48, 63, 64, 79, 92, 94, 95]
+
+[[rules]]
+id = "gpu-xid79-fallen-off-bus"
+priority = 10
+subsystem = "gpu"
+fault_group = "gpu_bus_drop"
+severity = "critical"
+action = "QUARANTINE_NODE_AND_INSPECT_POWER_PCIE"
+auto_executable = false
+confidence = 0.96
+cooldown_seconds = 1800
+rationale = "NVIDIA Xid 79 indicates a GPU has fallen off the PCIe bus (power delivery, thermal trip, or physical slot/board fault); block workload and isolate node."
+[[rules.conditions]]
+metric = "gpu.xid_codes"
+op = "contains"
+value = 79
+
+[[rules]]
+id = "gpu-enumeration-shortfall"
+priority = 15
+subsystem = "inventory"
+fault_group = "gpu_bus_drop"
+severity = "critical"
+action = "QUARANTINE_NODE_AND_INSPECT_POWER_PCIE"
+auto_executable = false
+confidence = 0.95
+cooldown_seconds = 1800
+rationale = "Fewer GPUs enumerated than expected node topology; block system-level testing until missing device is isolated."
+[[rules.conditions]]
+metric = "gpu.missing_count"
+op = "gt"
+value = 0
+
+[[rules]]
+id = "gpu-xid48-double-bit-ecc"
+priority = 20
+subsystem = "gpu"
+fault_group = "gpu_ecc_fatal"
+severity = "critical"
+action = "QUARANTINE_DRAIN_AND_RMA_GPU"
+auto_executable = true
+confidence = 0.95
+cooldown_seconds = 3600
+rationale = "NVIDIA Xid 48 (Double-Bit ECC Error) indicates uncorrectable HBM/VRAM corruption; quarantine GPU before scheduling training or SLT."
+[[rules.conditions]]
+metric = "gpu.xid_codes"
+op = "contains"
+value = 48
+
+[[rules]]
+id = "gpu-uncorrected-ecc-or-remap-failure"
+priority = 25
+subsystem = "gpu"
+fault_group = "gpu_ecc_fatal"
+severity = "critical"
+action = "QUARANTINE_DRAIN_AND_RMA_GPU"
+auto_executable = true
+confidence = 0.94
+cooldown_seconds = 3600
+rationale = "Uncorrected aggregate ECC errors exceed zero-tolerance pre-flight gate; quarantine for GPU replacement."
+[[rules.conditions]]
+metric = "gpu.uncorrected_ecc_total"
+op = "gt"
+value = 0
+
+[[rules]]
+id = "gpu-row-remap-failure"
+priority = 26
+subsystem = "gpu"
+fault_group = "gpu_ecc_fatal"
+severity = "critical"
+action = "QUARANTINE_DRAIN_AND_RMA_GPU"
+auto_executable = true
+confidence = 0.95
+cooldown_seconds = 3600
+rationale = "GPU row-remapping failure indicates exhausted spare memory rows (Xid 63/64 class); fail pre-flight gate and RMA module."
+[[rules.conditions]]
+metric = "gpu.row_remap_failures"
+op = "gt"
+value = 0
+
+[[rules]]
+id = "gpu-die-thermal-critical"
+priority = 28
+subsystem = "gpu"
+fault_group = "gpu_thermal"
+severity = "critical"
+action = "QUARANTINE_GPU_THERMAL_CHECK"
+auto_executable = false
+confidence = 0.93
+cooldown_seconds = 1800
+rationale = "GPU temperature reached >= 88C even if chassis inlet air is nominal (possible heatsink/cold-plate seating or cooling loop fault); block load and inspect thermal interface."
+[[rules.conditions]]
+metric = "gpu.max_temp_c"
+op = "gte"
+value = 88.0
+
+[[rules]]
+id = "bmc-psu-failure-or-redundancy-lost"
+priority = 30
+subsystem = "bmc_power_thermal"
+fault_group = "chassis_power_thermal"
+severity = "critical"
+action = "ESCALATE_FACILITY_AND_POWER_CHECK"
+auto_executable = false
+confidence = 0.93
+cooldown_seconds = 1800
+rationale = "Active IPMI power supply failure or redundancy loss prevents safe full-load GPU burn-in; halt pre-flight and verify power shelf/PSU."
+[[rules.conditions]]
+metric = "bmc.psu_fault_count"
+op = "gt"
+value = 0
+
+[[rules]]
+id = "bmc-critical-thermal-sensor"
+priority = 35
+subsystem = "bmc_power_thermal"
+fault_group = "chassis_power_thermal"
+severity = "critical"
+action = "ESCALATE_FACILITY_AND_POWER_CHECK"
+auto_executable = false
+confidence = 0.92
+cooldown_seconds = 1800
+rationale = "IPMI SEL/SDR reports critical or non-recoverable thermal sensor state; halt bring-up and inspect airflow, fans, or rack cooling."
+[[rules.conditions]]
+metric = "bmc.critical_thermal_count"
+op = "gt"
+value = 0
+
+[[rules]]
+id = "pcie-gen5-link-downgrade"
+priority = 40
+subsystem = "pcie"
+fault_group = "pcie_link_integrity"
+severity = "critical"
+action = "RESEAT_AND_RETEST_PCIE_SLOT"
+auto_executable = false
+confidence = 0.91
+cooldown_seconds = 1800
+rationale = "PCIe link trained below advertised LnkCap speed or width (e.g., Gen5 32GT/s x16 downgraded to 16GT/s or x8); reseat riser/module and retest."
+[[rules.conditions]]
+metric = "pcie.downgraded_device_count"
+op = "gt"
+value = 0
+
+[[rules]]
+id = "pcie-uncorrectable-aer-fault"
+priority = 45
+subsystem = "pcie"
+fault_group = "pcie_link_integrity"
+severity = "critical"
+action = "RESEAT_AND_RETEST_PCIE_SLOT"
+auto_executable = false
+confidence = 0.90
+cooldown_seconds = 1800
+rationale = "PCIe Uncorrectable AER status flags asserted in lspci -vv; block node and inspect physical PCIe path."
+[[rules.conditions]]
+metric = "pcie.aer_uncorrectable_count"
+op = "gt"
+value = 0
+
+[[rules]]
+id = "optics-dom-rx-low-alarm"
+priority = 50
+subsystem = "optics"
+fault_group = "optical_link_health"
+severity = "critical"
+action = "CLEAN_OR_REPLACE_OPTIC_AND_LINK_RETEST"
+auto_executable = false
+confidence = 0.90
+cooldown_seconds = 1200
+rationale = "Optical transceiver DOM reports Rx power low alarm or Rx optical power below configured dBm threshold; clean fiber end-face or swap transceiver and rerun link check."
+[[rules.conditions]]
+metric = "optics.low_rx_alarm_count"
+op = "gt"
+value = 0
+
+[[rules]]
+id = "optics-high-ber-or-down-link"
+priority = 55
+subsystem = "optics"
+fault_group = "optical_link_health"
+severity = "critical"
+action = "CLEAN_OR_REPLACE_OPTIC_AND_LINK_RETEST"
+auto_executable = false
+confidence = 0.89
+cooldown_seconds = 1200
+rationale = "Optical interface link is down or pre-gate BER exceeds configured maximum threshold; inspect fiber patch, transceiver seating, and rerun BER test."
+[[rules.conditions]]
+metric = "optics.high_ber_or_down_count"
+op = "gt"
+value = 0
+
+[[rules]]
+id = "optics-module-temp-high-alarm"
+priority = 56
+subsystem = "optics"
+fault_group = "optical_link_health"
+severity = "critical"
+action = "CLEAN_OR_REPLACE_OPTIC_AND_LINK_RETEST"
+auto_executable = false
+confidence = 0.88
+cooldown_seconds = 1200
+rationale = "Optical transceiver DOM asserts Module temperature high alarm; verify cage airflow and replace overheating optic before fabric stress."
+[[rules.conditions]]
+metric = "optics.temp_high_alarm_count"
+op = "gt"
+value = 0
+
+[[rules]]
+id = "gpu-xid31-transient-mmu-fault"
+priority = 70
+subsystem = "gpu"
+fault_group = "gpu_transient_mmu"
+severity = "warning"
+action = "RESET_GPU_AND_RECHECK"
+auto_executable = true
+confidence = 0.84
+cooldown_seconds = 900
+rationale = "Single NVIDIA Xid 31 (GPU memory page fault) with zero uncorrected ECC errors is frequently a repeatable workload/driver fault; perform gated GPU reset and pre-flight recheck."
+[[rules.conditions]]
+metric = "gpu.xid_codes"
+op = "contains"
+value = 31
+[[rules.conditions]]
+metric = "gpu.uncorrected_ecc_total"
+op = "eq"
+value = 0
+[[rules.conditions]]
+metric = "gpu.row_remap_failures"
+op = "eq"
+value = 0

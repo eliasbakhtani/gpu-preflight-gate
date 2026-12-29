@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gpu-preflight-gate"
+version = "0.1.0"
+description = "Offline fail-closed pre-flight hardware gate for multi-GPU nodes using stdlib-only Python."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { file = "LICENSE" }
+authors = [
+    { name = "Elias Bakhtani" }
+]
+keywords = ["gpu", "infrastructure", "preflight", "diagnostics", "pcie", "ipmi", "optics", "sqlite"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: System Administrators",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: System :: Hardware",
+    "Topic :: System :: Systems Administration",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+gpu-preflight-gate = "gpu_preflight_gate.cli:main"
+
+[project.urls]
+Repository = "https://github.com/eliasbakhtani/gpu-preflight-gate"
+Documentation = "https://eliasbakhtani.github.io/gpu-preflight-gate/"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-ra"
