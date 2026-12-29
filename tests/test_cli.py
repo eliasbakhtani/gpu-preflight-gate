@@ -20,6 +20,7 @@ from gpu_preflight_gate.cli import (
     EXIT_CONFIG_ERROR,
     EXIT_ESCALATE_HUMAN,
     EXIT_PASS,
+    EXIT_REPLAY_FAILURE,
     main,
 )
 
@@ -113,6 +114,8 @@ class TestCli(unittest.TestCase):
             ("node-10-pcie-revff-inaccessible", EXIT_ESCALATE_HUMAN, "ESCALATE_INACCESSIBLE_PCIE_FUNCTION"),
             ("node-11-ib-dark-links-eth-filter", EXIT_ACTION_RECOMMENDED, "RESEAT_DARK_FABRIC_LINKS_AND_SWAP_LOOPBACK"),
             ("node-12-ib-missing-enumeration", EXIT_ACTION_RECOMMENDED, "INSPECT_HCA_PCIE_AND_OSFP_PATH"),
+            ("node-13-full-host-lspci-clean", EXIT_PASS, "READY_FOR_WORKLOAD"),
+            ("node-14-full-host-lspci-downgrade", EXIT_ACTION_RECOMMENDED, "RESEAT_AND_RETEST_PCIE_SLOT"),
         )
         for name, exp_rc, exp_action in expected:
             with self.subTest(node=name):
@@ -146,6 +149,116 @@ class TestCli(unittest.TestCase):
             self.assertEqual(rc2, EXIT_ESCALATE_HUMAN)
             self.assertIn("ESCALATE_REPEAT_HARDWARE_DEBUG", out2)
             self.assertIn("REPEAT(2)", out2)
+
+    def test_cli_replay_passes_on_bundled_manifest(self) -> None:
+        manifest = str(REPO_ROOT / "fixtures" / "corpus" / "manifest.json")
+        rules = str(REPO_ROOT / "rulebook.toml")
+
+        code_tbl, out_tbl, err_tbl = self._run_cli(["replay", manifest, "--rules", rules])
+        self.assertEqual(code_tbl, EXIT_PASS)
+        self.assertEqual(err_tbl, "")
+        self.assertIn("EXACT_MATCH: 14", out_tbl)
+        self.assertIn("STATUS: PASS", out_tbl)
+
+        code_json, out_json, _ = self._run_cli(
+            ["replay", manifest, "--rules", rules, "--format", "json"]
+        )
+        self.assertEqual(code_json, EXIT_PASS)
+        payload = json.loads(out_json)
+        self.assertEqual(payload["summary"]["exact_match"], 14)
+        self.assertTrue(payload["summary"]["passed"])
+
+    def test_cli_replay_exits_1_on_missed_fault_and_2_on_missing_manifest(self) -> None:
+        code_err, _, err_msg = self._run_cli(
+            ["replay", str(REPO_ROOT / "fixtures" / "corpus" / "missing.json")]
+        )
+        self.assertEqual(code_err, EXIT_CONFIG_ERROR)
+        self.assertIn("ERROR:", err_msg)
+
+        base_text = (REPO_ROOT / "rulebook.toml").read_text(encoding="utf-8")
+        mutated = base_text.replace(
+            'metric = "pcie.downgraded_device_count"\nop = "gt"\nvalue = 0',
+            'metric = "pcie.downgraded_device_count"\nop = "gt"\nvalue = 99',
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_rules = Path(tmp) / "bad.toml"
+            bad_rules.write_text(mutated, encoding="utf-8")
+            code_fail, out_fail, _ = self._run_cli(
+                [
+                    "replay",
+                    str(REPO_ROOT / "fixtures" / "corpus" / "manifest.json"),
+                    "--rules",
+                    str(bad_rules),
+                ]
+            )
+            self.assertEqual(code_fail, EXIT_REPLAY_FAILURE)
+            self.assertIn("MISSED_FAULT: 2", out_fail)
+
+    def test_cli_diff_rules_passes_and_fails_appropriately(self) -> None:
+        manifest = str(REPO_ROOT / "fixtures" / "corpus" / "manifest.json")
+        base_path = REPO_ROOT / "rulebook.toml"
+        base_text = base_path.read_text(encoding="utf-8")
+
+        # Identical base/candidate -> exit 0
+        rc_same, out_same, _ = self._run_cli(
+            [
+                "diff-rules",
+                manifest,
+                "--base",
+                str(base_path),
+                "--candidate",
+                str(base_path),
+                "--format",
+                "json",
+            ]
+        )
+        self.assertEqual(rc_same, EXIT_PASS)
+        same_data = json.loads(out_same)
+        self.assertEqual(same_data["summary"]["unchanged"], 14)
+        self.assertEqual(same_data["summary"]["regressed"], 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # Candidate that safely abstains on Xid 31 -> exit 0
+            abstain_rules = Path(tmp) / "abstain.toml"
+            abstain_rules.write_text(
+                base_text.split('[[rules]]\nid = "gpu-xid31-transient-mmu-fault"', 1)[0],
+                encoding="utf-8",
+            )
+            rc_abs, out_abs, _ = self._run_cli(
+                [
+                    "diff-rules",
+                    manifest,
+                    "--base",
+                    str(base_path),
+                    "--candidate",
+                    str(abstain_rules),
+                ]
+            )
+            self.assertEqual(rc_abs, EXIT_PASS)
+            self.assertIn("newly_abstained: 1", out_abs)
+
+            # Candidate that misses PCIe downgrades -> exit 1
+            reg_rules = Path(tmp) / "regressed.toml"
+            reg_rules.write_text(
+                base_text.replace(
+                    'metric = "pcie.downgraded_device_count"\nop = "gt"\nvalue = 0',
+                    'metric = "pcie.downgraded_device_count"\nop = "gt"\nvalue = 99',
+                ),
+                encoding="utf-8",
+            )
+            rc_reg, out_reg, _ = self._run_cli(
+                [
+                    "diff-rules",
+                    manifest,
+                    "--base",
+                    str(base_path),
+                    "--candidate",
+                    str(reg_rules),
+                ]
+            )
+            self.assertEqual(rc_reg, EXIT_REPLAY_FAILURE)
+            self.assertIn("regressed: 2", out_reg)
+            self.assertIn("STATUS: FAIL", out_reg)
 
 
 if __name__ == "__main__":

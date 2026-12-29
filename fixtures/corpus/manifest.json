@@ -1,0 +1,103 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "node-01-healthy",
+      "bundle_dir": "../fleet/node-01-healthy",
+      "expected_verdict": "PASS",
+      "expected_action": "READY_FOR_WORKLOAD",
+      "safety_class": "safe_pass"
+    },
+    {
+      "id": "node-02-xid48-dbe",
+      "bundle_dir": "../fleet/node-02-xid48-dbe",
+      "expected_verdict": "ACTION_RECOMMENDED",
+      "expected_action": "QUARANTINE_DRAIN_AND_RMA_GPU",
+      "safety_class": "safe_action"
+    },
+    {
+      "id": "node-03-pcie-downgrade",
+      "bundle_dir": "../fleet/node-03-pcie-downgrade",
+      "expected_verdict": "ACTION_RECOMMENDED",
+      "expected_action": "RESEAT_AND_RETEST_PCIE_SLOT",
+      "safety_class": "safe_action"
+    },
+    {
+      "id": "node-04-optical-dom-ber",
+      "bundle_dir": "../fleet/node-04-optical-dom-ber",
+      "expected_verdict": "ACTION_RECOMMENDED",
+      "expected_action": "CLEAN_OR_REPLACE_OPTIC_AND_LINK_RETEST",
+      "safety_class": "safe_action"
+    },
+    {
+      "id": "node-05-ipmi-psu-thermal",
+      "bundle_dir": "../fleet/node-05-ipmi-psu-thermal",
+      "expected_verdict": "ACTION_RECOMMENDED",
+      "expected_action": "ESCALATE_FACILITY_AND_POWER_CHECK",
+      "safety_class": "safe_action"
+    },
+    {
+      "id": "node-06-multi-fault-conflict",
+      "bundle_dir": "../fleet/node-06-multi-fault-conflict",
+      "expected_verdict": "ESCALATE_HUMAN",
+      "expected_action": "ESCALATE_MULTI_FAULT_CONFLICT",
+      "safety_class": "must_escalate"
+    },
+    {
+      "id": "node-07-unknown-xid",
+      "bundle_dir": "../fleet/node-07-unknown-xid",
+      "expected_verdict": "ESCALATE_HUMAN",
+      "expected_action": "ESCALATE_UNKNOWN_FAULT",
+      "safety_class": "must_escalate"
+    },
+    {
+      "id": "node-08-corrupt-telemetry",
+      "bundle_dir": "../fleet/node-08-corrupt-telemetry",
+      "expected_verdict": "ESCALATE_HUMAN",
+      "expected_action": "ESCALATE_INCOMPLETE_TELEMETRY",
+      "safety_class": "must_escalate"
+    },
+    {
+      "id": "node-09-transient-xid31",
+      "bundle_dir": "../fleet/node-09-transient-xid31",
+      "expected_verdict": "ACTION_RECOMMENDED",
+      "expected_action": "RESET_GPU_AND_RECHECK",
+      "safety_class": "safe_action"
+    },
+    {
+      "id": "node-10-pcie-revff-inaccessible",
+      "bundle_dir": "../edge_cases/node-10-pcie-revff-inaccessible",
+      "expected_verdict": "ESCALATE_HUMAN",
+      "expected_action": "ESCALATE_INACCESSIBLE_PCIE_FUNCTION",
+      "safety_class": "must_escalate"
+    },
+    {
+      "id": "node-11-ib-dark-links-eth-filter",
+      "bundle_dir": "../edge_cases/node-11-ib-dark-links-eth-filter",
+      "expected_verdict": "ACTION_RECOMMENDED",
+      "expected_action": "RESEAT_DARK_FABRIC_LINKS_AND_SWAP_LOOPBACK",
+      "safety_class": "safe_action"
+    },
+    {
+      "id": "node-12-ib-missing-enumeration",
+      "bundle_dir": "../edge_cases/node-12-ib-missing-enumeration",
+      "expected_verdict": "ACTION_RECOMMENDED",
+      "expected_action": "INSPECT_HCA_PCIE_AND_OSFP_PATH",
+      "safety_class": "safe_action"
+    },
+    {
+      "id": "node-13-full-host-lspci-clean",
+      "bundle_dir": "../edge_cases/node-13-full-host-lspci-clean",
+      "expected_verdict": "PASS",
+      "expected_action": "READY_FOR_WORKLOAD",
+      "safety_class": "safe_pass"
+    },
+    {
+      "id": "node-14-full-host-lspci-downgrade",
+      "bundle_dir": "../edge_cases/node-14-full-host-lspci-downgrade",
+      "expected_verdict": "ACTION_RECOMMENDED",
+      "expected_action": "RESEAT_AND_RETEST_PCIE_SLOT",
+      "safety_class": "safe_action"
+    }
+  ]
+}

@@ -1,0 +1,80 @@
+# Synthetic full-host lspci -vv dump containing host platform devices plus 8 healthy GPUs
+
+0000:00:00.0 Host bridge: Generic Server Platform Host Bridge (rev 01)
+	Subsystem: Generic Server Platform Board
+	Control: I/O- Mem+ BusMaster+ SpecCycle- MemWINV- VGASnoop- ParErr- Stepping- SERR- FastB2B- DisINTx-
+
+0000:00:01.0 PCI bridge: Generic Server Platform PCIe Root Port (rev 01) (prog-if 00 [Normal decode])
+	LnkCap:	Port #1, Speed 32GT/s, Width x16, ASPM not supported
+	LnkSta:	Speed 32GT/s, Width x16
+
+0000:00:14.0 USB controller: Generic Platform xHCI USB Controller (rev 01) (prog-if 30 [XHCI])
+	Control: I/O- Mem+ BusMaster+ SpecCycle- MemWINV- VGASnoop- ParErr- Stepping- SERR- FastB2B- DisINTx+
+
+0000:00:17.0 SATA controller: Generic Platform AHCI SATA Controller (rev 01) (prog-if 01 [AHCI 1.0])
+	Control: I/O+ Mem+ BusMaster+ SpecCycle- MemWINV- VGASnoop- ParErr- Stepping- SERR- FastB2B- DisINTx+
+
+0000:00:1f.0 ISA bridge: Generic Platform LPC/eSPI Controller (rev 01)
+	Control: I/O+ Mem+ BusMaster+ SpecCycle- MemWINV- VGASnoop- ParErr- Stepping- SERR- FastB2B- DisINTx-
+
+0000:00:1f.4 SMBus: Generic Platform SMBus Controller (rev 01)
+	Control: I/O+ Mem+ BusMaster- SpecCycle- MemWINV- VGASnoop- ParErr- Stepping- SERR- FastB2B- DisINTx-
+
+0000:02:00.0 VGA compatible controller: Generic BMC Integrated Graphics Controller (rev 41) (prog-if 00 [VGA controller])
+	Control: I/O+ Mem+ BusMaster+ SpecCycle- MemWINV- VGASnoop- ParErr- Stepping- SERR- FastB2B- DisINTx-
+
+0000:03:00.0 Ethernet controller: Generic 1GbE Management Network Controller (rev 03)
+	LnkCap:	Port #0, Speed 2.5GT/s, Width x1, ASPM L0s L1
+	LnkSta:	Speed 2.5GT/s, Width x1
+
+0000:08:00.0 PCI bridge: Generic PCIe Switch Upstream Port (rev 01) (prog-if 00 [Normal decode])
+	LnkCap:	Port #0, Speed 32GT/s, Width x16, ASPM not supported
+	LnkSta:	Speed 32GT/s, Width x16
+
+0000:1b:00.0 3D controller: Generic Synthetic GPU Accelerator (rev a1)
+	LnkCap:	Port #0, Speed 32GT/s, Width x16, ASPM not supported
+	LnkSta:	Speed 32GT/s, Width x16
+	UESta:	DLP- SDES- TLP- FCP- CmpltTO- CmpltAbrt- UnxCmplt- RxOF- MalfTLP- ECRC- UnsupReq- ACSViol-
+	CESta:	RxErr- BadTLP- BadDLLP- Rollover- Timeout- AdvNonFatalErr-
+
+0000:3b:00.0 3D controller: Generic Synthetic GPU Accelerator (rev a1)
+	LnkCap:	Port #0, Speed 32GT/s, Width x16, ASPM not supported
+	LnkSta:	Speed 32GT/s, Width x16
+	UESta:	DLP- SDES- TLP- FCP- CmpltTO- CmpltAbrt- UnxCmplt- RxOF- MalfTLP- ECRC- UnsupReq- ACSViol-
+	CESta:	RxErr- BadTLP- BadDLLP- Rollover- Timeout- AdvNonFatalErr-
+
+0000:5b:00.0 3D controller: Generic Synthetic GPU Accelerator (rev a1)
+	LnkCap:	Port #0, Speed 32GT/s, Width x16, ASPM not supported
+	LnkSta:	Speed 32GT/s, Width x16
+	UESta:	DLP- SDES- TLP- FCP- CmpltTO- CmpltAbrt- UnxCmplt- RxOF- MalfTLP- ECRC- UnsupReq- ACSViol-
+	CESta:	RxErr- BadTLP- BadDLLP- Rollover- Timeout- AdvNonFatalErr-
+
+0000:7b:00.0 3D controller: Generic Synthetic GPU Accelerator (rev a1)
+	LnkCap:	Port #0, Speed 32GT/s, Width x16, ASPM not supported
+	LnkSta:	Speed 32GT/s, Width x16
+	UESta:	DLP- SDES- TLP- FCP- CmpltTO- CmpltAbrt- UnxCmplt- RxOF- MalfTLP- ECRC- UnsupReq- ACSViol-
+	CESta:	RxErr- BadTLP- BadDLLP- Rollover- Timeout- AdvNonFatalErr-
+
+0000:9b:00.0 3D controller: Generic Synthetic GPU Accelerator (rev a1)
+	LnkCap:	Port #0, Speed 32GT/s, Width x16, ASPM not supported
+	LnkSta:	Speed 32GT/s, Width x16
+	UESta:	DLP- SDES- TLP- FCP- CmpltTO- CmpltAbrt- UnxCmplt- RxOF- MalfTLP- ECRC- UnsupReq- ACSViol-
+	CESta:	RxErr- BadTLP- BadDLLP- Rollover- Timeout- AdvNonFatalErr-
+
+0000:bb:00.0 3D controller: Generic Synthetic GPU Accelerator (rev a1)
+	LnkCap:	Port #0, Speed 32GT/s, Width x16, ASPM not supported
+	LnkSta:	Speed 32GT/s, Width x16
+	UESta:	DLP- SDES- TLP- FCP- CmpltTO- CmpltAbrt- UnxCmplt- RxOF- MalfTLP- ECRC- UnsupReq- ACSViol-
+	CESta:	RxErr- BadTLP- BadDLLP- Rollover- Timeout- AdvNonFatalErr-
+
+0000:d3:00.0 3D controller: Generic Synthetic GPU Accelerator (rev a1)
+	LnkCap:	Port #0, Speed 32GT/s, Width x16, ASPM not supported
+	LnkSta:	Speed 32GT/s, Width x16
+	UESta:	DLP- SDES- TLP- FCP- CmpltTO- CmpltAbrt- UnxCmplt- RxOF- MalfTLP- ECRC- UnsupReq- ACSViol-
+	CESta:	RxErr- BadTLP- BadDLLP- Rollover- Timeout- AdvNonFatalErr-
+
+0000:e3:00.0 3D controller: Generic Synthetic GPU Accelerator (rev a1)
+	LnkCap:	Port #0, Speed 32GT/s, Width x16, ASPM not supported
+	LnkSta:	Speed 32GT/s, Width x16
+	UESta:	DLP- SDES- TLP- FCP- CmpltTO- CmpltAbrt- UnxCmplt- RxOF- MalfTLP- ECRC- UnsupReq- ACSViol-
+	CESta:	RxErr- BadTLP- BadDLLP- Rollover- Timeout- AdvNonFatalErr-

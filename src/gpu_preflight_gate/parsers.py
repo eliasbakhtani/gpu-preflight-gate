@@ -65,6 +65,45 @@ _LSPCI_HEADER_RE = re.compile(
     r"^(?P<bdf>(?:[0-9a-fA-F]{4}:)?[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7])\s+(?P<desc>.+)$"
 )
 _REV_FF_RE = re.compile(r"\(rev\s+ff\)", re.IGNORECASE)
+_NON_TARGET_LSPCI_CLASSES = frozenset(
+    {
+        "host bridge",
+        "isa bridge",
+        "smbus",
+        "usb controller",
+        "sata controller",
+        "audio device",
+        "vga compatible controller",
+        "pci bridge",
+        "system peripheral",
+        "signal processing controller",
+        "ram memory",
+        "communication controller",
+        "pic",
+        "serial controller",
+        "ide interface",
+        "non-essential instrumentation",
+    }
+)
+_TARGET_LSPCI_CLASSES = frozenset(
+    {
+        "3d controller",
+        "processing accelerators",
+        "infiniband controller",
+    }
+)
+_TARGET_LSPCI_KEYWORDS = (
+    "3d controller",
+    "nvidia",
+    "infiniband",
+    "mellanox",
+    "connectx",
+    "processing accelerators",
+)
+_FABRIC_ETH_SPEED_RE = re.compile(
+    r"\b(?:100|200|400|800)\s*g(?:be|bps|bit|e)?\b|connectx|mellanox|infiniband",
+    re.IGNORECASE,
+)
 _LNKCAP_RE = re.compile(
     r"LnkCap:.*?Speed\s+(?P<speed>\d+(?:\.\d+)?)GT/s.*?Width\s+x(?P<width>\d+)"
 )
@@ -311,10 +350,58 @@ def parse_dmesg_xid(
     return tuple(events)
 
 
+def _lspci_device_class(desc: str) -> str:
+    return desc.partition(":")[0].strip().lower()
+
+
+def _is_non_target_lspci_device(desc: str) -> bool:
+    return _lspci_device_class(desc) in _NON_TARGET_LSPCI_CLASSES
+
+
+def _is_fabric_ethernet_device(desc: str, body: list[str]) -> bool:
+    if _FABRIC_ETH_SPEED_RE.search(desc):
+        return True
+    for ln in body:
+        if ln.startswith("LnkCap:"):
+            m = _LNKCAP_RE.search(ln)
+            if m:
+                try:
+                    speed = _parse_finite_float(m.group("speed"), "cap_speed")
+                    width = int(m.group("width"))
+                    if speed >= 16.0 and width >= 8:
+                        return True
+                except ValueError:
+                    return False
+    return False
+
+
+def _is_target_lspci_device(desc: str, body: list[str]) -> bool:
+    if _REV_FF_RE.search(desc):
+        return True
+    dev_class = _lspci_device_class(desc)
+    if dev_class in _NON_TARGET_LSPCI_CLASSES:
+        return False
+    if dev_class in _TARGET_LSPCI_CLASSES:
+        return True
+    low = desc.lower()
+    if any(kw in low for kw in _TARGET_LSPCI_KEYWORDS):
+        return True
+    if dev_class == "ethernet controller":
+        return _is_fabric_ethernet_device(desc, body)
+    return False
+
+
 def parse_lspci_vv(
     text: str, issues: list[TelemetryParseIssue], source_file: str = "lspci_vv.txt"
 ) -> PcieTelemetry:
-    """Parse lspci -vv output for PCIe link capability/status and AER registers."""
+    """Parse lspci -vv output for PCIe link capability/status and AER registers.
+
+    Supports both endpoint-only captures and full-host `lspci -vv` dumps by cleanly
+    skipping non-target host platform classes (Host/ISA/PCI bridges, USB, SATA,
+    SMBus, VGA, management NICs, etc.) unless they report `(rev ff)`, while still
+    enforcing strict LnkCap/LnkSta parsing on every target accelerator/fabric
+    endpoint and failing closed if zero target endpoints are present.
+    """
     lines = text.splitlines()
     blocks: list[tuple[str, str, list[str]]] = []
     current_bdf: str | None = None
@@ -364,9 +451,18 @@ def parse_lspci_vv(
         )
         return PcieTelemetry()
 
+    has_non_target_platform = any(
+        _is_non_target_lspci_device(desc) and not _REV_FF_RE.search(desc)
+        for _, desc, _ in blocks
+    )
+
     devices: list[PcieDeviceRecord] = []
+    skipped_non_target_count = 0
+    target_blocks_seen = 0
+
     for bdf, desc, body in blocks:
         if _REV_FF_RE.search(desc):
+            target_blocks_seen += 1
             devices.append(
                 PcieDeviceRecord(
                     bdf=bdf,
@@ -379,6 +475,16 @@ def parse_lspci_vv(
                 )
             )
             continue
+
+        if _is_non_target_lspci_device(desc):
+            skipped_non_target_count += 1
+            continue
+
+        if has_non_target_platform and not _is_target_lspci_device(desc, body):
+            skipped_non_target_count += 1
+            continue
+
+        target_blocks_seen += 1
 
         cap_speed: float | None = None
         cap_width: int | None = None
@@ -447,7 +553,22 @@ def parse_lspci_vv(
             )
         )
 
-    return PcieTelemetry(devices=tuple(devices))
+    if target_blocks_seen == 0 and skipped_non_target_count > 0:
+        issues.append(
+            TelemetryParseIssue(
+                source_file=source_file,
+                subsystem="pcie",
+                message=(
+                    f"lspci -vv contained only {skipped_non_target_count} non-target host "
+                    "platform device(s) and zero target GPU/fabric endpoints"
+                ),
+            )
+        )
+
+    return PcieTelemetry(
+        devices=tuple(devices),
+        skipped_non_target_count=skipped_non_target_count,
+    )
 
 
 def parse_ipmi_sel_sdr(

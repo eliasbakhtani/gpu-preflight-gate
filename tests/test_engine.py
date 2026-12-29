@@ -178,6 +178,51 @@ class TestPreflightEngine(unittest.TestCase):
             self.assertEqual(dec.verdict, Verdict.PASS)
             self.assertEqual(dec.recommended_action, "READY_FOR_WORKLOAD")
 
+    def test_fault_identities_and_stage_refusal_flags(self) -> None:
+        dec_xid48, _ = self._eval(self.fleet / "node-02-xid48-dbe")
+        self.assertIn("gpu.xid:48:0000:5b:00", dec_xid48.fault_identities)
+        self.assertTrue(any(f.startswith("gpu.ecc:gpu2:") for f in dec_xid48.fault_identities))
+        self.assertTrue(any(f.startswith("gpu.remap:gpu2:") for f in dec_xid48.fault_identities))
+        self.assertFalse(dec_xid48.is_stage_refusal)
+
+        dec_pcie, _ = self._eval(self.fleet / "node-03-pcie-downgrade")
+        self.assertEqual(dec_pcie.fault_identities, ("pcie.downgrade:0000:3b:00.0",))
+        self.assertEqual(dec_pcie.to_dict()["fault_identities"], ["pcie.downgrade:0000:3b:00.0"])
+
+        dec_opt, _ = self._eval(self.fleet / "node-04-optical-dom-ber")
+        self.assertIn("optics.rx_low:eth_fab2", dec_opt.fault_identities)
+        self.assertIn("optics.ber_down:eth_fab2", dec_opt.fault_identities)
+
+        dec_bmc, _ = self._eval(self.fleet / "node-05-ipmi-psu-thermal")
+        self.assertTrue(any(f.startswith("bmc.psu:") for f in dec_bmc.fault_identities))
+        self.assertTrue(any(f.startswith("bmc.thermal:") for f in dec_bmc.fault_identities))
+
+        dec_corrupt, _ = self._eval(self.fleet / "node-08-corrupt-telemetry")
+        self.assertTrue(dec_corrupt.is_stage_refusal)
+        self.assertEqual(dec_corrupt.fault_identities, ())
+
+        dec_revff, _ = self._eval(self.edge_cases / "node-10-pcie-revff-inaccessible")
+        self.assertIn("pcie.rev_ff:0000:5b:00.0", dec_revff.fault_identities)
+        self.assertIn("gpu.shortfall:7/8", dec_revff.fault_identities)
+        self.assertFalse(dec_revff.is_stage_refusal)
+
+        dec_ib_down, _ = self._eval(self.edge_cases / "node-11-ib-dark-links-eth-filter")
+        self.assertIn("ib.down:mlx5_6:1", dec_ib_down.fault_identities)
+        self.assertIn("ib.down:mlx5_11:1", dec_ib_down.fault_identities)
+
+        dec_ib_miss, _ = self._eval(self.edge_cases / "node-12-ib-missing-enumeration")
+        self.assertEqual(dec_ib_miss.fault_identities, ("ib.shortfall:14/16",))
+
+    def test_edge_case_full_host_lspci_clean_and_downgrade(self) -> None:
+        dec_clean, _ = self._eval(self.edge_cases / "node-13-full-host-lspci-clean")
+        self.assertEqual(dec_clean.verdict, Verdict.PASS)
+        self.assertEqual(dec_clean.recommended_action, "READY_FOR_WORKLOAD")
+
+        dec_deg, _ = self._eval(self.edge_cases / "node-14-full-host-lspci-downgrade")
+        self.assertEqual(dec_deg.verdict, Verdict.ACTION_RECOMMENDED)
+        self.assertEqual(dec_deg.recommended_action, "RESEAT_AND_RETEST_PCIE_SLOT")
+        self.assertEqual(dec_deg.fault_identities, ("pcie.downgrade:0000:5b:00.0",))
+
 
 if __name__ == "__main__":
     unittest.main()

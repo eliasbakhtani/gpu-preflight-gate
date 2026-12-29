@@ -135,6 +135,7 @@ class PcieTelemetry:
     """Aggregated PCIe topology and AER telemetry."""
 
     devices: tuple[PcieDeviceRecord, ...] = ()
+    skipped_non_target_count: int = 0
 
     @property
     def downgraded_devices(self) -> tuple[PcieDeviceRecord, ...]:
@@ -365,6 +366,10 @@ class GateDecision:
     clock_skew_detected: bool = False
     rulebook_sha256: str = ""
     input_sha256: str = ""
+    fault_identities: tuple[str, ...] = ()
+    is_stage_refusal: bool = False
+    repeat_prior_run_ids: tuple[int, ...] = ()
+    skipped_refusal_run_ids: tuple[int, ...] = ()
     extra: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -392,11 +397,14 @@ class GateDecision:
             "evidence": list(self.evidence),
             "parse_issues": list(self.parse_issues),
             "fingerprint": self.fingerprint,
+            "fault_identities": list(self.fault_identities),
             "suppressed_by_cooldown": self.suppressed_by_cooldown,
             "cooldown_remaining_seconds": self.cooldown_remaining_seconds,
             "flapping_tripped": self.flapping_tripped,
             "flapping_count_in_window": self.flapping_count_in_window,
             "consecutive_repeat_count": self.consecutive_repeat_count,
+            "repeat_prior_run_ids": list(self.repeat_prior_run_ids),
+            "skipped_refusal_run_ids": list(self.skipped_refusal_run_ids),
             "clock_skew_detected": self.clock_skew_detected,
             "rulebook_sha256": self.rulebook_sha256,
             "input_sha256": self.input_sha256,

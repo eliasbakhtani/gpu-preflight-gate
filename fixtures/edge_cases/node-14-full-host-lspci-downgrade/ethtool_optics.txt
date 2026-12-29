@@ -1,0 +1,25 @@
+# Synthetic ethtool -m (SFF-8636/CMIS DOM) & link BER summary (public Linux ethtool format)
+
+=== Interface: eth_fab0 ===
+Link detected: yes
+Module temperature                        : 40.50 degrees C
+Module voltage                            : 3.31 V
+Laser tx power (Channel 1)                : -1.40 dBm
+Laser rx power (Channel 1)                : -2.60 dBm
+Laser rx power (Channel 2)                : -2.75 dBm
+Laser rx power low alarm                  : Off
+Module temperature high alarm             : Off
+BER: 1.0e-13
+Link flaps (24h): 0
+
+=== Interface: eth_fab1 ===
+Link detected: yes
+Module temperature                        : 41.00 degrees C
+Module voltage                            : 3.30 V
+Laser tx power (Channel 1)                : -1.50 dBm
+Laser rx power (Channel 1)                : -2.70 dBm
+Laser rx power (Channel 2)                : -2.85 dBm
+Laser rx power low alarm                  : Off
+Module temperature high alarm             : Off
+BER: 1.0e-13
+Link flaps (24h): 0

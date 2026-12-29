@@ -1,0 +1,11 @@
+# Synthetic ipmitool sel list & sdr list output (public IPMI 2.0 format)
+[SEL]
+SEL has no entries
+
+[SDR]
+Inlet_Temp       | 24 degrees C | ok
+Outlet_Temp      | 37 degrees C | ok
+PSU1_Status      | 0x01         | ok
+PSU2_Status      | 0x01         | ok
+Fan1_Tach        | 7200 RPM     | ok
+Fan2_Tach        | 7180 RPM     | ok

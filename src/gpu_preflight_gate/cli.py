@@ -1,10 +1,11 @@
 """Command-line interface for gpu-preflight-gate.
 
 Exit codes:
-  0  - All evaluated nodes PASS (or validate-rules / history succeeded)
+  0  - All evaluated nodes PASS (or validate-rules / history / replay / diff-rules succeeded)
+  1  - Replay or diff-rules detected unsafe action, missed fault, or rulebook regression
   10 - One or more nodes gated with ACTION_RECOMMENDED (known repeat fault)
   20 - One or more nodes tripped fail-closed ESCALATE_HUMAN
-  2  - Configuration, rulebook validation, or CLI usage error
+  2  - Configuration, rulebook validation, manifest, or CLI usage error
 """
 
 from __future__ import annotations
@@ -20,6 +21,15 @@ from pathlib import Path
 from gpu_preflight_gate.engine import evaluate_snapshot
 from gpu_preflight_gate.models import GateDecision, Verdict
 from gpu_preflight_gate.parsers import load_node_snapshot
+from gpu_preflight_gate.replay import (
+    CorpusManifestError,
+    diff_rulebooks,
+    format_diff_json,
+    format_diff_table,
+    format_replay_json,
+    format_replay_table,
+    run_corpus_replay,
+)
 from gpu_preflight_gate.report import (
     format_decisions_json,
     format_decisions_table,
@@ -29,6 +39,7 @@ from gpu_preflight_gate.rulebook import RulebookValidationError, load_rulebook
 from gpu_preflight_gate.store import PreflightStateStore
 
 EXIT_PASS = 0
+EXIT_REPLAY_FAILURE = 1
 EXIT_ACTION_RECOMMENDED = 10
 EXIT_ESCALATE_HUMAN = 20
 EXIT_CONFIG_ERROR = 2
@@ -158,6 +169,27 @@ def build_parser() -> argparse.ArgumentParser:
     p_hist.add_argument("--node", default=None, help="Filter history by node_id.")
     p_hist.add_argument("--limit", type=int, default=20)
     p_hist.add_argument("--format", choices=("table", "json"), default="table")
+
+    # replay
+    p_replay = sub.add_parser(
+        "replay",
+        help="Shadow-replay a labeled corpus manifest against a rulebook and check safety gates.",
+    )
+    p_replay.add_argument("manifest", type=Path, help="Path to corpus manifest JSON file.")
+    p_replay.add_argument("--rules", type=Path, default=_default_rulebook_path())
+    p_replay.add_argument("--format", choices=("table", "json"), default="table")
+
+    # diff-rules
+    p_diff = sub.add_parser(
+        "diff-rules",
+        help="Compare base vs candidate rulebooks across a labeled corpus manifest.",
+    )
+    p_diff.add_argument("manifest", type=Path, help="Path to corpus manifest JSON file.")
+    p_diff.add_argument("--base", type=Path, required=True, help="Baseline rulebook TOML path.")
+    p_diff.add_argument(
+        "--candidate", type=Path, required=True, help="Candidate rulebook TOML path."
+    )
+    p_diff.add_argument("--format", choices=("table", "json"), default="table")
 
     return parser
 
@@ -299,7 +331,34 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             return _compute_exit_code(all_decisions)
 
-    except (RulebookValidationError, ValueError, sqlite3.Error, OSError) as exc:
+        if args.command == "replay":
+            rb = load_rulebook(args.rules)
+            report = run_corpus_replay(args.manifest, rb)
+            print(
+                format_replay_json(report)
+                if args.format == "json"
+                else format_replay_table(report)
+            )
+            return EXIT_PASS if report.passed else EXIT_REPLAY_FAILURE
+
+        if args.command == "diff-rules":
+            base_rb = load_rulebook(args.base)
+            cand_rb = load_rulebook(args.candidate)
+            diff_report = diff_rulebooks(args.manifest, base_rb, cand_rb)
+            print(
+                format_diff_json(diff_report)
+                if args.format == "json"
+                else format_diff_table(diff_report)
+            )
+            return EXIT_PASS if diff_report.passed else EXIT_REPLAY_FAILURE
+
+    except (
+        RulebookValidationError,
+        CorpusManifestError,
+        ValueError,
+        sqlite3.Error,
+        OSError,
+    ) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return EXIT_CONFIG_ERROR
 

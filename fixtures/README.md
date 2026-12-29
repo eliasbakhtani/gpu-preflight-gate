@@ -34,3 +34,9 @@ No production logs, hostnames, serial numbers, or customer topologies appear in 
 | `node-10-pcie-revff-inaccessible` | `0000:5b:00.0` returns `(rev ff)` (`!!! Unknown header type 7f`) in `lspci -vv`; unreadable config space fails closed instead of blaming the card | `ESCALATE_HUMAN` | `ESCALATE_INACCESSIBLE_PCIE_FUNCTION` |
 | `node-11-ib-dark-links-eth-filter` | 16/16 IB ports enumerated with 2 ports `Down`/`Polling`, plus 2 `Link layer: Ethernet` 400G adapters filtered out | `ACTION_RECOMMENDED` | `RESEAT_DARK_FABRIC_LINKS_AND_SWAP_LOOPBACK` |
 | `node-12-ib-missing-enumeration` | 14/16 expected InfiniBand HCA ports enumerated (`pci_hca_count: 14`), all present links `Active`/`LinkUp` | `ACTION_RECOMMENDED` | `INSPECT_HCA_PCIE_AND_OSFP_PATH` |
+| `node-13-full-host-lspci-clean` | Full-host `lspci -vv` dump with Host/ISA/PCI bridges, USB, SATA, SMBus, VGA, 1GbE management NIC, and 8 healthy GPUs | `PASS` | `READY_FOR_WORKLOAD` |
+| `node-14-full-host-lspci-downgrade` | Full-host `lspci -vv` dump with host platform bridges cleanly skipped and 1 GPU (`0000:5b:00.0`) downgraded to `16GT/s x8` | `ACTION_RECOMMENDED` | `RESEAT_AND_RETEST_PCIE_SLOT` |
+
+## Shadow-Replay Corpus Manifest (`fixtures/corpus/manifest.json`)
+
+`fixtures/corpus/manifest.json` labels all 14 fleet and edge-case bundles with `expected_verdict`, `expected_action`, and `safety_class` (`safe_pass`, `safe_action`, `must_escalate`) for offline regression gating via `gpu-preflight-gate replay` and `gpu-preflight-gate diff-rules`.

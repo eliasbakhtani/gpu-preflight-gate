@@ -27,6 +27,8 @@ pip install -e .
 
 gpu-preflight-gate validate-rules
 gpu-preflight-gate demo --show-cooldown
+gpu-preflight-gate replay fixtures/corpus/manifest.json
+gpu-preflight-gate diff-rules fixtures/corpus/manifest.json --base rulebook.toml --candidate rulebook.toml
 gpu-preflight-gate evaluate fixtures/fleet/node-03-pcie-downgrade --db /tmp/preflight.db --format json
 gpu-preflight-gate evaluate fixtures/edge_cases/node-10-pcie-revff-inaccessible
 gpu-preflight-gate history --db /tmp/preflight.db
@@ -37,6 +39,8 @@ Without installing:
 ```bash
 PYTHONPATH=src python3 -m gpu_preflight_gate validate-rules
 PYTHONPATH=src python3 -m gpu_preflight_gate demo --show-cooldown
+PYTHONPATH=src python3 -m gpu_preflight_gate replay fixtures/corpus/manifest.json
+PYTHONPATH=src python3 -m gpu_preflight_gate diff-rules fixtures/corpus/manifest.json --base rulebook.toml --candidate rulebook.toml
 PYTHONPATH=src python3 -m gpu_preflight_gate evaluate fixtures/fleet/node-03-pcie-downgrade --db /tmp/preflight.db --format json
 PYTHONPATH=src python3 -m gpu_preflight_gate evaluate fixtures/edge_cases/node-10-pcie-revff-inaccessible
 PYTHONPATH=src python3 -m gpu_preflight_gate history --db /tmp/preflight.db
@@ -105,10 +109,11 @@ Single-node JSON output filtered to key decision fields (`gpu-preflight-gate eva
 
 | Exit code | Meaning |
 | --- | --- |
-| `0` | All evaluated nodes returned `PASS` (or `validate-rules` / `history` succeeded). |
+| `0` | All evaluated nodes returned `PASS` (or `validate-rules` / `history` / `replay` / `diff-rules` succeeded). |
+| `1` | `replay` or `diff-rules` detected an unsafe action, missed fault, or rulebook regression. |
 | `10` | One or more nodes returned `ACTION_RECOMMENDED` (single consistent fault group). |
 | `20` | One or more nodes returned `ESCALATE_HUMAN` (incomplete telemetry, PCIe `rev ff`, unlisted Xid/BMC event, multi-fault conflict, repeat physical reseat escalation, flapping breaker, or backward clock skew). |
-| `2` | Invalid CLI usage, missing target directory, or rulebook schema validation failure. |
+| `2` | Invalid CLI usage, missing target directory, manifest error, or rulebook schema validation failure. |
 
 ## Operational integration
 
@@ -174,7 +179,9 @@ esac
 - PCIe endpoints returning `(rev ff)` (`0xff` config space) fail closed in Gate 1B (`ESCALATE_INACCESSIBLE_PCIE_FUNCTION`) instead of treating unreadable config space as a missing `LnkCap`/`LnkSta` parse error or blaming the endpoint card over a riser, retimer, or power rail. Downgraded link evidence also notes that passive retimers and expansion cables have no BDF so technicians verify the full physical path.
 - Optional `ib_fabric.txt` (`ibstat`-style) telemetry separates HCA enumeration shortfalls (`INSPECT_HCA_PCIE_AND_OSFP_PATH`) from dark/polling fabric links (`RESEAT_DARK_FABRIC_LINKS_AND_SWAP_LOOPBACK`), filters out `Link layer: Ethernet` ports so 400G Ethernet adapters never cause false InfiniBand port overcounts, and fails closed on duplicate non-zero Port GUIDs, truncation markers, or `pci_hca_count < len(ib_ports)`.
 - Explicit `nvidia-smi` `"No devices were found"` routes cleanly to `gpu-enumeration-shortfall` (`0/8 GPUs`) rather than a parse error, while empty files, malformed CSV, and collector truncation/packaging-race markers (`[INCOMPLETE OUTPUT`, `PACKAGING IN PROGRESS`, `COMMAND TIMED OUT`, `TRUNCATED`, `CORRUPT`) fail closed.
-- Repeat physical reseats (`RESEAT_AND_RETEST_PCIE_SLOT`, `CLEAN_OR_REPLACE_OPTIC_AND_LINK_RETEST`, `RESEAT_DARK_FABRIC_LINKS_AND_SWAP_LOOPBACK`) on the exact same fingerprint after cooldown within the flapping window escalate on repeat #2 to `ESCALATE_REPEAT_HARDWARE_DEBUG` (`REPEAT(2)`) so repair flow moves to component swap/debug instead of repeating a reseat that did not clear the fault.
+- `lspci -vv` supports both endpoint-only captures and full-host dumps: non-target host platform classes (`Host bridge`, `PCI bridge`, `ISA bridge`, `SMBus`, `USB controller`, `SATA controller`, `VGA compatible controller`, 1GbE management NICs, etc.) are skipped cleanly unless they report `(rev ff)`, while target GPU/fabric endpoints enforce strict `LnkCap`/`LnkSta` parsing and a dump containing zero target endpoints fails closed.
+- Repeat physical reseats (`RESEAT_AND_RETEST_PCIE_SLOT`, `CLEAN_OR_REPLACE_OPTIC_AND_LINK_RETEST`, `RESEAT_DARK_FABRIC_LINKS_AND_SWAP_LOOPBACK`) use structural `fault_identities` walkback (for example `pcie.downgrade:0000:3b:00.0`, `optics.rx_low:eth_fab2`, `ib.down:mlx5_6:1`) across recent non-suppressed runs within the flapping window instead of naive exact-fingerprint counting. Walkback skips up to 8 consecutive stage refusals (`ESCALATE_INCOMPLETE_TELEMETRY`, `ESCALATE_CLOCK_SKEW_OR_STALE_TELEMETRY`) so a broken precheck poll never resets a hardware repeat streak, resets on `PASS` or disjoint component identities (e.g. downgrade moved from `0000:3b:00.0` to `0000:7b:00.0`), and escalates on repeat #2+ to `ESCALATE_REPEAT_HARDWARE_DEBUG` (`REPEAT(2)`) citing the overlapping fault identity and prior run IDs.
+- `replay` and `diff-rules` shadow-replay labeled corpus manifests (`fixtures/corpus/manifest.json`) offline against candidate TOML rulebooks, classifying each case as `EXACT_MATCH`, `SAFE_ABSTENTION` (non-blocking fail-closed escalation), `UNSAFE_ACTION`, or `MISSED_FAULT` so rule changes can be gated in CI before rollout.
 - `known_xid_codes` acts as an allowlist. `node-07-unknown-xid` emits Xid `149` (NVIDIA NVLink `NETIR_LINK_EVT`), intentionally omitted from `rulebook.toml` to verify fail-closed escalation when driver releases add codes ahead of rulebook updates.
 - `rulebook.toml` uses `tomllib` so duplicate keys fail at parse time, and the rulebook loader validates schema version, metric/action allowlists, strict int-vs-bool types, and optical threshold bounds before evaluation.
 - State transitions execute inside a single SQLite WAL `BEGIN IMMEDIATE` transaction (`busy_timeout=5000`), avoiding check-then-act races across parallel workers. Cooldowns and flapping counters are keyed by `(node_id, fingerprint, execution_mode)` so `DRY_RUN` polling never suppresses `--execute`, and cooldown-suppressed repeats preserve `ESCALATE_HUMAN` verdicts.
@@ -183,15 +190,15 @@ esac
 ## Known limitations
 
 - Idle PCIe ASPM/P8 can drop `LnkSta` speed below `LnkCap` without a hardware fault; `PcieDeviceRecord.is_width_downgraded` separates width downgrades from speed-only drops, but the default rule still gates on any speed or width downgrade until idle-P8 speed policy is tuned per platform.
-- `lspci -vv` parsing expects GPU endpoint blocks (with `LnkCap`/`LnkSta` or `(rev ff)`) rather than full-host captures containing bridges or VGA devices.
 - `dmesg` Xid parsing does not scope by boot ID or journal cursor yet, and `nvidia-smi` input expects flat CSV rather than `-q` volatile vs. aggregate ECC fields.
 
 ## Layout
 
 - `rulebook.toml`: declarative rulebook, Xid allowlist, and optical thresholds
-- `src/gpu_preflight_gate/`: `models.py`, `parsers.py`, `rulebook.py`, `engine.py`, `store.py`, `report.py`, `cli.py`
+- `src/gpu_preflight_gate/`: `models.py`, `parsers.py`, `rulebook.py`, `engine.py`, `store.py`, `replay.py`, `report.py`, `cli.py`
 - `fixtures/fleet/`: 9 synthetic fleet node telemetry bundles
-- `fixtures/edge_cases/`: 3 synthetic floor edge-case bundles (PCIe `rev ff`, IB dark links with Ethernet filter, IB missing enumeration; see [fixtures/README.md](fixtures/README.md))
-- `tests/`: unit, concurrency, parser, rulebook, and CLI tests (`PYTHONPATH=src python3 -m unittest discover -s tests -v`)
+- `fixtures/edge_cases/`: 5 synthetic floor edge-case bundles (PCIe `rev ff`, IB dark links with Ethernet filter, IB missing enumeration, and full-host `lspci -vv` clean/downgraded dumps; see [fixtures/README.md](fixtures/README.md))
+- `fixtures/corpus/manifest.json`: labeled 14-bundle shadow-replay manifest for `replay` and `diff-rules`
+- `tests/`: unit, concurrency, parser, rulebook, replay, and CLI tests (`PYTHONPATH=src python3 -m unittest discover -s tests -v`)
 - `scripts/bench_fleet.py`: 100-node end-to-end SQLite WAL benchmark
 - `docs/index.html`: static architecture note

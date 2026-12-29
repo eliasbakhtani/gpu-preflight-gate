@@ -350,6 +350,126 @@ class TestParsers(unittest.TestCase):
         finally:
             parsers_mod.MAX_TELEMETRY_BYTES = orig_limit
 
+    def test_lspci_full_host_filters_platform_classes_and_keeps_targets(self) -> None:
+        issues: list[TelemetryParseIssue] = []
+        raw = (
+            "0000:00:00.0 Host bridge: Generic Host Bridge (rev 01)\n"
+            "\tControl: Mem+\n"
+            "0000:00:01.0 PCI bridge: Generic Root Port (rev 01)\n"
+            "\tLnkCap:\tPort #1, Speed 16GT/s, Width x16\n"
+            "\tLnkSta:\tSpeed 8GT/s, Width x16\n"
+            "0000:00:08.0 System peripheral: Generic DMA Engine (rev 01)\n"
+            "\tControl: Mem+\n"
+            "0000:00:10.0 PIC: Generic Interrupt Controller (rev 01)\n"
+            "\tControl: Mem+\n"
+            "0000:00:14.0 USB controller: Generic xHCI Controller (rev 01)\n"
+            "\tControl: Mem+\n"
+            "0000:00:16.0 Communication controller: Generic MEI Controller (rev 01)\n"
+            "\tControl: Mem+\n"
+            "0000:00:17.0 SATA controller: Generic AHCI Controller (rev 01)\n"
+            "\tControl: Mem+\n"
+            "0000:00:1b.0 Audio device: Generic HD Audio (rev 01)\n"
+            "\tControl: Mem+\n"
+            "0000:00:1c.0 Signal processing controller: Generic Thermal Sensor (rev 01)\n"
+            "\tControl: Mem+\n"
+            "0000:00:1d.0 RAM memory: Generic Shared SRAM (rev 01)\n"
+            "\tControl: Mem+\n"
+            "0000:00:1e.0 Serial controller: Generic UART (rev 01)\n"
+            "\tControl: I/O+\n"
+            "0000:00:1e.1 IDE interface: Generic Legacy IDE (rev 01)\n"
+            "\tControl: I/O+\n"
+            "0000:00:1e.2 Non-Essential Instrumentation: Generic Telemetry Block (rev 01)\n"
+            "\tControl: Mem+\n"
+            "0000:00:1f.0 ISA bridge: Generic LPC Bridge (rev 01)\n"
+            "\tControl: I/O+\n"
+            "0000:00:1f.4 SMBus: Generic SMBus Controller (rev 01)\n"
+            "\tControl: I/O+\n"
+            "0000:02:00.0 VGA compatible controller: Generic BMC VGA (rev 41)\n"
+            "\tControl: Mem+\n"
+            "0000:03:00.0 Ethernet controller: Generic 1GbE Management NIC (rev 03)\n"
+            "\tLnkCap:\tPort #0, Speed 2.5GT/s, Width x1\n"
+            "\tLnkSta:\tSpeed 2.5GT/s, Width x1\n"
+            "0000:1b:00.0 3D controller: NVIDIA Corporation Synthetic GPU (rev a1)\n"
+            "\tLnkCap:\tPort #0, Speed 32GT/s, Width x16\n"
+            "\tLnkSta:\tSpeed 32GT/s, Width x16\n"
+            "0000:41:00.0 Infiniband controller: Mellanox Technologies ConnectX-7 (rev 00)\n"
+            "\tLnkCap:\tPort #0, Speed 32GT/s, Width x16\n"
+            "\tLnkSta:\tSpeed 32GT/s, Width x16\n"
+            "0000:61:00.0 Ethernet controller: Generic 400G Fabric Adapter (rev 00)\n"
+            "\tLnkCap:\tPort #0, Speed 32GT/s, Width x16\n"
+            "\tLnkSta:\tSpeed 16GT/s, Width x16\n"
+        )
+        pcie = parse_lspci_vv(raw, issues)
+        self.assertEqual(issues, [])
+        self.assertEqual(pcie.skipped_non_target_count, 17)
+        self.assertEqual(len(pcie.devices), 3)
+        self.assertEqual(len(pcie.downgraded_devices), 1)
+        self.assertEqual(pcie.downgraded_devices[0].bdf, "0000:61:00.0")
+
+    def test_lspci_full_host_never_skips_rev_ff_even_on_bridge(self) -> None:
+        issues: list[TelemetryParseIssue] = []
+        raw = (
+            "0000:00:00.0 Host bridge: Generic Host Bridge (rev 01)\n"
+            "\tControl: Mem+\n"
+            "0000:08:00.0 PCI bridge: Generic PCIe Switch Port (rev ff)\n"
+            "\t!!! Unknown header type 7f\n"
+            "0000:1b:00.0 3D controller: Generic Synthetic GPU Accelerator (rev a1)\n"
+            "\tLnkCap:\tPort #0, Speed 32GT/s, Width x16\n"
+            "\tLnkSta:\tSpeed 32GT/s, Width x16\n"
+        )
+        pcie = parse_lspci_vv(raw, issues)
+        self.assertEqual(issues, [])
+        self.assertEqual(pcie.skipped_non_target_count, 1)
+        self.assertEqual(len(pcie.rev_ff_devices), 1)
+        self.assertEqual(pcie.rev_ff_devices[0].bdf, "0000:08:00.0")
+
+    def test_lspci_all_non_target_devices_fails_closed(self) -> None:
+        issues: list[TelemetryParseIssue] = []
+        raw = (
+            "0000:00:00.0 Host bridge: Generic Host Bridge (rev 01)\n"
+            "\tControl: Mem+\n"
+            "0000:00:1f.4 SMBus: Generic SMBus Controller (rev 01)\n"
+            "\tControl: I/O+\n"
+            "0000:02:00.0 VGA compatible controller: Generic BMC VGA (rev 41)\n"
+            "\tControl: Mem+\n"
+        )
+        pcie = parse_lspci_vv(raw, issues)
+        self.assertEqual(pcie.devices, ())
+        self.assertEqual(pcie.skipped_non_target_count, 3)
+        self.assertEqual(len(issues), 1)
+        self.assertIn("zero target GPU/fabric endpoints", issues[0].message)
+
+    def test_lspci_full_host_still_strict_on_corrupt_target_gpu(self) -> None:
+        issues: list[TelemetryParseIssue] = []
+        raw = (
+            "0000:00:00.0 Host bridge: Generic Host Bridge (rev 01)\n"
+            "\tControl: Mem+\n"
+            "0000:1b:00.0 3D controller: Generic Synthetic GPU Accelerator (rev a1)\n"
+            "\tLnkCap:\tPort #0, Speed 32GT/s, Width x16\n"
+        )
+        pcie = parse_lspci_vv(raw, issues)
+        self.assertEqual(pcie.skipped_non_target_count, 1)
+        self.assertEqual(len(issues), 1)
+        self.assertIn("missing LnkCap or LnkSta", issues[0].message)
+
+    def test_load_full_host_lspci_edge_case_fixtures(self) -> None:
+        clean = load_node_snapshot(
+            REPO_ROOT / "fixtures" / "edge_cases" / "node-13-full-host-lspci-clean"
+        )
+        self.assertEqual(clean.parse_issues, ())
+        self.assertEqual(len(clean.pcie.devices), 8)
+        self.assertGreaterEqual(clean.pcie.skipped_non_target_count, 8)
+        self.assertEqual(len(clean.pcie.downgraded_devices), 0)
+
+        deg = load_node_snapshot(
+            REPO_ROOT / "fixtures" / "edge_cases" / "node-14-full-host-lspci-downgrade"
+        )
+        self.assertEqual(deg.parse_issues, ())
+        self.assertEqual(len(deg.pcie.devices), 8)
+        self.assertGreaterEqual(deg.pcie.skipped_non_target_count, 7)
+        self.assertEqual(len(deg.pcie.downgraded_devices), 1)
+        self.assertEqual(deg.pcie.downgraded_devices[0].bdf, "0000:5b:00.0")
+
 
 if __name__ == "__main__":
     unittest.main()

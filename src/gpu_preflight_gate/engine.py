@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -153,6 +154,68 @@ def _collect_hardware_details(snapshot: NodeSnapshot, rulebook: Rulebook) -> lis
     return details
 
 
+def _extract_bmc_sensor(fault_str: str) -> str:
+    """Normalize a BMC SEL or SDR fault string into a canonical sensor token."""
+    raw = fault_str.strip()
+    if raw.startswith("SEL[") and "] " in raw:
+        sensor = raw.split("] ", 1)[1].partition(":")[0].strip()
+    elif raw.startswith("SDR "):
+        sensor = raw[4:].partition("=")[0].strip()
+    else:
+        sensor = raw
+    return re.sub(r"\s+", "_", sensor.lower())
+
+
+def _collect_fault_identities(snapshot: NodeSnapshot, rulebook: Rulebook) -> tuple[str, ...]:
+    """Extract sorted canonical structural fault identities for component-scoped repeat tracking."""
+    identities: set[str] = set()
+
+    if snapshot.gpu.missing_count > 0:
+        identities.add(
+            f"gpu.shortfall:{snapshot.gpu.detected_count}/{snapshot.gpu.expected_gpu_count}"
+        )
+    for ev in snapshot.gpu.xid_events:
+        identities.add(f"gpu.xid:{ev.xid_code}:{ev.pci_bus_id.lower()}")
+    for dev in snapshot.gpu.devices:
+        pci = dev.pci_bus_id.lower()
+        if dev.uncorrected_ecc > 0:
+            identities.add(f"gpu.ecc:gpu{dev.index}:{pci}")
+        if dev.row_remap_failed:
+            identities.add(f"gpu.remap:gpu{dev.index}:{pci}")
+        if dev.temp_c >= 88.0:
+            identities.add(f"gpu.temp:gpu{dev.index}:{pci}")
+
+    for pdev in snapshot.pcie.rev_ff_devices:
+        identities.add(f"pcie.rev_ff:{pdev.bdf.lower()}")
+    for pdev in snapshot.pcie.downgraded_devices:
+        identities.add(f"pcie.downgrade:{pdev.bdf.lower()}")
+    for pdev in snapshot.pcie.aer_uncorrectable_devices:
+        for flag in pdev.aer_uncorrectable_flags:
+            identities.add(f"pcie.aer:{pdev.bdf.lower()}:{flag}")
+
+    for port in snapshot.optics.low_rx_alarm_ports(rulebook.optical_rx_min_dbm):
+        identities.add(f"optics.rx_low:{port.interface}")
+    for port in snapshot.optics.high_ber_or_down_ports(rulebook.optical_ber_max):
+        identities.add(f"optics.ber_down:{port.interface}")
+    for port in snapshot.optics.temp_high_alarm_ports:
+        identities.add(f"optics.temp:{port.interface}")
+
+    ib = snapshot.ib_fabric
+    if ib.missing_enumeration_count > 0 and ib.expected_ib_ports is not None:
+        identities.add(f"ib.shortfall:{ib.present_ib_ports}/{ib.expected_ib_ports}")
+    for ib_port in ib.down_ports:
+        identities.add(f"ib.down:{ib_port.ca_name}:{ib_port.port_num}")
+
+    for psu in snapshot.bmc.active_psu_faults:
+        identities.add(f"bmc.psu:{_extract_bmc_sensor(psu)}")
+    for th in snapshot.bmc.active_critical_thermals:
+        identities.add(f"bmc.thermal:{_extract_bmc_sensor(th)}")
+    for unk in snapshot.bmc.unrecognized_critical_events:
+        identities.add(f"bmc.unknown:{_extract_bmc_sensor(unk)}")
+
+    return tuple(sorted(identities))
+
+
 def compute_fingerprint(
     node_id: str,
     verdict: Verdict,
@@ -191,6 +254,7 @@ def evaluate_snapshot(
         f"[{iss.subsystem}:{iss.source_file}] {iss.message}" for iss in snapshot.parse_issues
     )
     hw_details = _collect_hardware_details(snapshot, rulebook)
+    fault_identities = _collect_fault_identities(snapshot, rulebook)
 
     # GATE 1: Incomplete / corrupted telemetry -> FAIL CLOSED
     if parse_issue_msgs:
@@ -215,6 +279,8 @@ def evaluate_snapshot(
                 fingerprint=fp,
                 rulebook_sha256=rulebook.sha256,
                 input_sha256=snapshot.input_sha256,
+                fault_identities=(),
+                is_stage_refusal=True,
             ),
             900,
         )
@@ -247,6 +313,7 @@ def evaluate_snapshot(
                 fingerprint=fp,
                 rulebook_sha256=rulebook.sha256,
                 input_sha256=snapshot.input_sha256,
+                fault_identities=fault_identities,
             ),
             1800,
         )
@@ -316,6 +383,7 @@ def evaluate_snapshot(
                 fingerprint=fp,
                 rulebook_sha256=rulebook.sha256,
                 input_sha256=snapshot.input_sha256,
+                fault_identities=fault_identities,
             ),
             1800,
         )
@@ -360,6 +428,7 @@ def evaluate_snapshot(
                 fingerprint=fp,
                 rulebook_sha256=rulebook.sha256,
                 input_sha256=snapshot.input_sha256,
+                fault_identities=fault_identities,
             ),
             1800,
         )
@@ -397,6 +466,7 @@ def evaluate_snapshot(
                     fingerprint=fp,
                     rulebook_sha256=rulebook.sha256,
                     input_sha256=snapshot.input_sha256,
+                    fault_identities=fault_identities,
                 ),
                 1800,
             )
@@ -432,6 +502,7 @@ def evaluate_snapshot(
                 fingerprint=fp,
                 rulebook_sha256=rulebook.sha256,
                 input_sha256=snapshot.input_sha256,
+                fault_identities=fault_identities,
             ),
             primary_rule.cooldown_seconds,
         )
