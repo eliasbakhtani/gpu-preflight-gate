@@ -146,63 +146,69 @@
     </header>
 
     <p class="lead">
-      Offline fail-closed pre-flight gate for multi-GPU server nodes. It parses
+      Offline fail-closed pre-burn-in hardware gate for bare-metal multi-GPU server nodes. It parses
       <code>nvidia-smi</code>, kernel Xid (<code>dmesg</code>), <code>lspci -vv</code>,
-      <code>ipmitool</code> SEL/SDR, and <code>ethtool -m</code> optical DOM/BER text files against
-      a schema-validated TOML rulebook and records decisions in SQLite WAL. Python 3.11+, stdlib only.
+      <code>ipmitool</code> SEL/SDR, <code>ethtool -m</code> optical DOM/BER, and optional
+      <code>ibstat</code> fabric dumps against a schema-validated TOML rulebook and records
+      decisions in SQLite WAL. Python 3.11+, stdlib only.
     </p>
 
     <h2>Pipeline</h2>
     <div class="diagram">
-      <svg viewBox="0 0 860 132" width="100%" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="gpu-preflight-gate pipeline">
+      <svg viewBox="0 0 860 140" width="100%" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="gpu-preflight-gate pipeline">
         <defs>
           <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
             <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
           </marker>
         </defs>
 
-        <rect x="8" y="24" width="152" height="84" rx="6" fill="#ffffff" stroke="#94a3b8"/>
-        <text x="84" y="48" text-anchor="middle" font-size="12" font-weight="600" fill="#0f172a">Telemetry Bundle</text>
-        <text x="84" y="66" text-anchor="middle" font-size="10.5" fill="#475569">nvidia-smi, dmesg Xid,</text>
-        <text x="84" y="81" text-anchor="middle" font-size="10.5" fill="#475569">lspci -vv, ipmitool,</text>
-        <text x="84" y="96" text-anchor="middle" font-size="10.5" fill="#475569">ethtool -m DOM/BER</text>
+        <rect x="8" y="20" width="154" height="96" rx="6" fill="#ffffff" stroke="#94a3b8"/>
+        <text x="85" y="42" text-anchor="middle" font-size="12" font-weight="600" fill="#0f172a">Telemetry Bundle</text>
+        <text x="85" y="60" text-anchor="middle" font-size="10.5" fill="#475569">nvidia-smi, dmesg Xid,</text>
+        <text x="85" y="75" text-anchor="middle" font-size="10.5" fill="#475569">lspci -vv, ipmitool,</text>
+        <text x="85" y="90" text-anchor="middle" font-size="10.5" fill="#475569">ethtool -m DOM/BER,</text>
+        <text x="85" y="105" text-anchor="middle" font-size="10.5" fill="#475569">optional ibstat</text>
 
-        <line x1="160" y1="66" x2="188" y2="66" stroke="#475569" stroke-width="1.3" marker-end="url(#arr)"/>
+        <line x1="162" y1="68" x2="188" y2="68" stroke="#475569" stroke-width="1.3" marker-end="url(#arr)"/>
 
-        <rect x="190" y="24" width="140" height="84" rx="6" fill="#ffffff" stroke="#94a3b8"/>
-        <text x="260" y="52" text-anchor="middle" font-size="12" font-weight="600" fill="#0f172a">Bounded Parsers</text>
-        <text x="260" y="71" text-anchor="middle" font-size="10.5" fill="#475569">10 MiB file cap</text>
-        <text x="260" y="86" text-anchor="middle" font-size="10.5" fill="#475569">finite float checks</text>
+        <rect x="190" y="20" width="142" height="96" rx="6" fill="#ffffff" stroke="#94a3b8"/>
+        <text x="261" y="44" text-anchor="middle" font-size="12" font-weight="600" fill="#0f172a">Bounded Parsers</text>
+        <text x="261" y="63" text-anchor="middle" font-size="10.5" fill="#475569">10 MiB file cap</text>
+        <text x="261" y="78" text-anchor="middle" font-size="10.5" fill="#475569">finite float checks</text>
+        <text x="261" y="93" text-anchor="middle" font-size="10.5" fill="#475569">truncation guards</text>
+        <text x="261" y="108" text-anchor="middle" font-size="10.5" fill="#475569">IB Ethernet filter</text>
 
-        <line x1="330" y1="66" x2="358" y2="66" stroke="#475569" stroke-width="1.3" marker-end="url(#arr)"/>
+        <line x1="332" y1="68" x2="358" y2="68" stroke="#475569" stroke-width="1.3" marker-end="url(#arr)"/>
 
-        <rect x="360" y="12" width="174" height="108" rx="6" fill="#ffffff" stroke="#0f766e" stroke-width="1.4"/>
-        <text x="447" y="32" text-anchor="middle" font-size="12" font-weight="600" fill="#0f766e">Fail-Closed Gates</text>
-        <text x="447" y="51" text-anchor="middle" font-size="10.5" fill="#0f172a">1. Complete parse</text>
-        <text x="447" y="69" text-anchor="middle" font-size="10.5" fill="#0f172a">2. Xid &amp; BMC allowlist</text>
-        <text x="447" y="87" text-anchor="middle" font-size="10.5" fill="#0f172a">3. Single fault group</text>
-        <text x="447" y="105" text-anchor="middle" font-size="10" fill="#475569">rulebook.toml (SHA-256)</text>
+        <rect x="360" y="10" width="174" height="118" rx="6" fill="#ffffff" stroke="#0f766e" stroke-width="1.4"/>
+        <text x="447" y="30" text-anchor="middle" font-size="12" font-weight="600" fill="#0f766e">Fail-Closed Gates</text>
+        <text x="447" y="49" text-anchor="middle" font-size="10.5" fill="#0f172a">1. Complete parse</text>
+        <text x="447" y="66" text-anchor="middle" font-size="10.5" fill="#0f172a">1B. No PCIe rev ff</text>
+        <text x="447" y="83" text-anchor="middle" font-size="10.5" fill="#0f172a">2. Xid &amp; BMC allowlist</text>
+        <text x="447" y="100" text-anchor="middle" font-size="10.5" fill="#0f172a">3. Single fault group</text>
+        <text x="447" y="117" text-anchor="middle" font-size="10" fill="#475569">rulebook.toml (SHA-256)</text>
 
-        <line x1="534" y1="66" x2="562" y2="66" stroke="#475569" stroke-width="1.3" marker-end="url(#arr)"/>
+        <line x1="534" y1="68" x2="562" y2="68" stroke="#475569" stroke-width="1.3" marker-end="url(#arr)"/>
 
-        <rect x="564" y="24" width="144" height="84" rx="6" fill="#ffffff" stroke="#94a3b8"/>
-        <text x="636" y="48" text-anchor="middle" font-size="12" font-weight="600" fill="#0f172a">SQLite WAL Store</text>
-        <text x="636" y="67" text-anchor="middle" font-size="10.5" fill="#475569">BEGIN IMMEDIATE</text>
-        <text x="636" y="82" text-anchor="middle" font-size="10.5" fill="#475569">cooldown + flapping</text>
-        <text x="636" y="97" text-anchor="middle" font-size="10.5" fill="#475569">clock-skew guard</text>
+        <rect x="564" y="20" width="144" height="96" rx="6" fill="#ffffff" stroke="#94a3b8"/>
+        <text x="636" y="42" text-anchor="middle" font-size="12" font-weight="600" fill="#0f172a">SQLite WAL Store</text>
+        <text x="636" y="61" text-anchor="middle" font-size="10.5" fill="#475569">BEGIN IMMEDIATE</text>
+        <text x="636" y="76" text-anchor="middle" font-size="10.5" fill="#475569">cooldown + flapping</text>
+        <text x="636" y="91" text-anchor="middle" font-size="10.5" fill="#475569">repeat-reseat guard</text>
+        <text x="636" y="106" text-anchor="middle" font-size="10.5" fill="#475569">clock-skew guard</text>
 
         <line x1="708" y1="38" x2="736" y2="30" stroke="#475569" stroke-width="1.2" marker-end="url(#arr)"/>
-        <line x1="708" y1="66" x2="736" y2="66" stroke="#475569" stroke-width="1.2" marker-end="url(#arr)"/>
-        <line x1="708" y1="94" x2="736" y2="102" stroke="#475569" stroke-width="1.2" marker-end="url(#arr)"/>
+        <line x1="708" y1="68" x2="736" y2="68" stroke="#475569" stroke-width="1.2" marker-end="url(#arr)"/>
+        <line x1="708" y1="98" x2="736" y2="106" stroke="#475569" stroke-width="1.2" marker-end="url(#arr)"/>
 
-        <rect x="738" y="14" width="114" height="28" rx="5" fill="#f0fdf4" stroke="#86efac"/>
-        <text x="795" y="32" text-anchor="middle" font-size="10.5" font-weight="600" fill="#166534">PASS (exit 0)</text>
+        <rect x="738" y="16" width="114" height="28" rx="5" fill="#f0fdf4" stroke="#86efac"/>
+        <text x="795" y="34" text-anchor="middle" font-size="10.5" font-weight="600" fill="#166534">PASS (exit 0)</text>
 
-        <rect x="738" y="52" width="114" height="28" rx="5" fill="#fffbeb" stroke="#fcd34d"/>
-        <text x="795" y="70" text-anchor="middle" font-size="10.5" font-weight="600" fill="#92400e">ACTION (exit 10)</text>
+        <rect x="738" y="54" width="114" height="28" rx="5" fill="#fffbeb" stroke="#fcd34d"/>
+        <text x="795" y="72" text-anchor="middle" font-size="10.5" font-weight="600" fill="#92400e">ACTION (exit 10)</text>
 
-        <rect x="738" y="90" width="114" height="28" rx="5" fill="#fef2f2" stroke="#fca5a5"/>
-        <text x="795" y="108" text-anchor="middle" font-size="10.5" font-weight="600" fill="#991b1b">ESCALATE (exit 20)</text>
+        <rect x="738" y="92" width="114" height="28" rx="5" fill="#fef2f2" stroke="#fca5a5"/>
+        <text x="795" y="110" text-anchor="middle" font-size="10.5" font-weight="600" fill="#991b1b">ESCALATE (exit 20)</text>
       </svg>
     </div>
 
@@ -215,7 +221,7 @@ NODE                         | VERDICT            | RECOMMENDED ACTION          
 -----------------------------+--------------------+----------------------------------------+------+------------+---------------------------------------------------------------------
 node-01-healthy              | PASS               | READY_FOR_WORKLOAD                     | 1.00 | DRY_RUN    | GPUs enumerated: 8/8, 0 Xid events, 0 uncorrected ECC               
 node-02-xid48-dbe            | ACTION_RECOMMENDED | QUARANTINE_DRAIN_AND_RMA_GPU           | 0.99 | DRY_RUN    | Kernel Xid 48 on PCI 0000:5b:00                                     
-node-03-pcie-downgrade       | ACTION_RECOMMENDED | RESEAT_AND_RETEST_PCIE_SLOT            | 0.91 | DRY_RUN    | PCIe 0000:3b:00.0: LnkCap 32GT/s x16 -&gt; LnkSta 16GT/s x8            
+node-03-pcie-downgrade       | ACTION_RECOMMENDED | RESEAT_AND_RETEST_PCIE_SLOT            | 0.91 | DRY_RUN    | PCIe 0000:3b:00.0: LnkCap 32GT/s x16 -&gt; LnkSta 16GT/s x8 (passive...
 node-04-optical-dom-ber      | ACTION_RECOMMENDED | CLEAN_OR_REPLACE_OPTIC_AND_LINK_RETEST | 0.92 | DRY_RUN    | Optic eth_fab2: min_rx=-14.82 dBm (limit -12.0 dBm), rx_low_alarm...
 node-05-ipmi-psu-thermal     | ACTION_RECOMMENDED | ESCALATE_FACILITY_AND_POWER_CHECK      | 0.95 | DRY_RUN    | BMC power fault: SEL[103] Power Supply PSU2_Status: Power Supply ...
 node-06-multi-fault-conflict | ESCALATE_HUMAN     | ESCALATE_MULTI_FAULT_CONFLICT          | 0.00 | DRY_RUN    | Conflicting/multi-subsystem matches: gpu-xid79-fallen-off-bus (gp...
@@ -230,7 +236,7 @@ NODE                         | VERDICT            | RECOMMENDED ACTION          
 -----------------------------+--------------------+----------------------------------------+------+-------------------------+---------------------------------------------------------------------
 node-01-healthy              | PASS               | READY_FOR_WORKLOAD                     | 1.00 | DRY_RUN                 | GPUs enumerated: 8/8, 0 Xid events, 0 uncorrected ECC               
 node-02-xid48-dbe            | ACTION_RECOMMENDED | QUARANTINE_DRAIN_AND_RMA_GPU           | 0.99 | DRY_RUN,COOLDOWN(3540s) | Kernel Xid 48 on PCI 0000:5b:00                                     
-node-03-pcie-downgrade       | ACTION_RECOMMENDED | RESEAT_AND_RETEST_PCIE_SLOT            | 0.91 | DRY_RUN,COOLDOWN(1740s) | PCIe 0000:3b:00.0: LnkCap 32GT/s x16 -&gt; LnkSta 16GT/s x8            
+node-03-pcie-downgrade       | ACTION_RECOMMENDED | RESEAT_AND_RETEST_PCIE_SLOT            | 0.91 | DRY_RUN,COOLDOWN(1740s) | PCIe 0000:3b:00.0: LnkCap 32GT/s x16 -&gt; LnkSta 16GT/s x8 (passive...
 node-04-optical-dom-ber      | ACTION_RECOMMENDED | CLEAN_OR_REPLACE_OPTIC_AND_LINK_RETEST | 0.92 | DRY_RUN,COOLDOWN(1140s) | Optic eth_fab2: min_rx=-14.82 dBm (limit -12.0 dBm), rx_low_alarm...
 node-05-ipmi-psu-thermal     | ACTION_RECOMMENDED | ESCALATE_FACILITY_AND_POWER_CHECK      | 0.95 | DRY_RUN,COOLDOWN(1740s) | BMC power fault: SEL[103] Power Supply PSU2_Status: Power Supply ...
 node-06-multi-fault-conflict | ESCALATE_HUMAN     | ESCALATE_MULTI_FAULT_CONFLICT          | 0.00 | DRY_RUN,COOLDOWN(1740s) | Conflicting/multi-subsystem matches: gpu-xid79-fallen-off-bus (gp...
@@ -255,18 +261,17 @@ node-09-transient-xid31      | ACTION_RECOMMENDED | RESET_GPU_AND_RECHECK       
       </div>
 
       <div>
-        <h2>Benchmark (100 nodes)</h2>
+        <h2>Bare-metal pre-burn-in gate</h2>
         <table>
           <thead>
-            <tr><th>Metric</th><th>Value</th></tr>
+            <tr><th>Integration</th><th>Mechanism</th></tr>
           </thead>
           <tbody>
-            <tr><td>Total wall time</td><td><code>334.35 ms</code></td></tr>
-            <tr><td>Throughput</td><td><code>299.1 nodes/sec</code></td></tr>
-            <tr><td>Latency p50 / p95 / p99</td><td><code>3.23 / 4.05 / 6.23 ms</code></td></tr>
+            <tr><td><code>systemd</code> oneshot</td><td><code>Before=gpu-burnin.service</code>; non-zero exit blocks burn-in start.</td></tr>
+            <tr><td>Edge-case bundles</td><td><code>fixtures/edge_cases/</code> covers PCIe <code>rev ff</code>, IB dark links + Ethernet filter, and IB HCA shortfall.</td></tr>
+            <tr><td>Throughput</td><td>~<code>110–300 nodes/sec</code> via <code>scripts/bench_fleet.py</code> (SQLite WAL).</td></tr>
           </tbody>
         </table>
-        <p class="meta">Measured with <code>scripts/bench_fleet.py</code> on Python 3.13 (cached local fixture reads + parse + rule eval + SQLite WAL commit).</p>
       </div>
     </div>
 
@@ -274,10 +279,11 @@ node-09-transient-xid31      | ACTION_RECOMMENDED | RESET_GPU_AND_RECHECK       
     <ul>
       <li>All rules run before deciding; cross-subsystem matches escalate to <code>ESCALATE_MULTI_FAULT_CONFLICT</code> instead of masking a shared power or riser fault behind priority order.</li>
       <li>Matches sharing the same <code>fault_group</code> and <code>action</code> merge evidence and increase confidence rather than conflicting.</li>
-      <li><code>node-07-unknown-xid</code> carries Xid <code>149</code> (NVIDIA NVLink <code>NETIR_LINK_EVT</code>), intentionally omitted from <code>rulebook.toml</code> to verify allowlist gating when driver releases outpace rulebooks.</li>
-      <li><code>BEGIN IMMEDIATE</code> transactions in SQLite WAL prevent race conditions across concurrent workers, and cooldowns are partitioned by <code>execution_mode</code> so <code>DRY_RUN</code> polls never block <code>--execute</code>.</li>
-      <li>Once <code>ESCALATE_FLAPPING_NODE</code> trips, cooldown-suppressed repeats keep <code>ESCALATE_HUMAN</code> instead of downgrading to <code>ACTION_RECOMMENDED</code>.</li>
-      <li>Parsers cap files at 10 MiB, reject <code>NaN</code>/<code>Inf</code> and <code>[N/A]</code> tokens, ignore deasserted SEL entries, and guard against <code>Non-critical</code> substring false positives with <code>(?&lt;!non-)critical</code>.</li>
+      <li>PCIe functions returning <code>(rev ff)</code> fail closed in Gate 1B (<code>ESCALATE_INACCESSIBLE_PCIE_FUNCTION</code>) because unreadable config space cannot isolate card vs. riser/retimer/power; downgraded link evidence notes that passive retimers and expansion cables carry no BDF.</li>
+      <li>Optional <code>ib_fabric.txt</code> (<code>ibstat</code>) parsing separates HCA enumeration shortfalls (<code>INSPECT_HCA_PCIE_AND_OSFP_PATH</code>) from dark links (<code>RESEAT_DARK_FABRIC_LINKS_AND_SWAP_LOOPBACK</code>), filters <code>Link layer: Ethernet</code> ports to prevent false IB overcounts, and fails closed on duplicate non-zero Port GUIDs or <code>pci_hca_count</code> mismatches.</li>
+      <li>Repeat physical reseats on the identical fault fingerprint after cooldown within the flapping window escalate on repeat #2 to <code>ESCALATE_REPEAT_HARDWARE_DEBUG</code> (<code>REPEAT(2)</code>) so repair moves to component swap/debug instead of repeating the same reseat.</li>
+      <li><code>nvidia-smi</code> explicit <code>No devices were found</code> routes to <code>gpu-enumeration-shortfall</code> (<code>0/8 GPUs</code>), while empty files, truncation/packaging-race markers, <code>NaN</code>/<code>Inf</code>, and <code>[N/A]</code> tokens fail closed.</li>
+      <li><code>BEGIN IMMEDIATE</code> transactions in SQLite WAL prevent races across parallel workers, partition cooldowns by <code>execution_mode</code>, and preserve <code>ESCALATE_HUMAN</code> verdicts during cooldown echoes.</li>
     </ul>
 
     <footer>

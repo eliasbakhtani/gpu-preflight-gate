@@ -52,11 +52,14 @@ METRIC_TYPES: dict[str, str] = {
     "gpu.max_temp_c": "float",
     "pcie.downgraded_device_count": "int",
     "pcie.aer_uncorrectable_count": "int",
+    "pcie.rev_ff_count": "int",
     "bmc.psu_fault_count": "int",
     "bmc.critical_thermal_count": "int",
     "optics.low_rx_alarm_count": "int",
     "optics.high_ber_or_down_count": "int",
     "optics.temp_high_alarm_count": "int",
+    "ib.missing_enumeration_count": "int",
+    "ib.down_link_count": "int",
 }
 
 OPERATORS_BY_TYPE: dict[str, frozenset[str]] = {
@@ -74,6 +77,8 @@ ALLOWED_ACTIONS = frozenset(
         "RESEAT_AND_RETEST_PCIE_SLOT",
         "CLEAN_OR_REPLACE_OPTIC_AND_LINK_RETEST",
         "RESET_GPU_AND_RECHECK",
+        "INSPECT_HCA_PCIE_AND_OSFP_PATH",
+        "RESEAT_DARK_FABRIC_LINKS_AND_SWAP_LOOPBACK",
     }
 )
 

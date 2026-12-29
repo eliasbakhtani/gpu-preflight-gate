@@ -1,0 +1,183 @@
+# Synthetic ibstat output: 16 InfiniBand ports (2 Down/Polling) + 2 Ethernet 400G adapters filtered
+# expected_ib_ports: 16
+# pci_hca_count: 16
+
+CA 'mlx5_0'
+	CA type: MT4131
+	Number of ports: 1
+	Port 1:
+		State: Active
+		Physical state: LinkUp
+		Rate: 400
+		Link layer: InfiniBand
+		Port GUID: 0x0011223344550001
+
+CA 'mlx5_1'
+	CA type: MT4131
+	Number of ports: 1
+	Port 1:
+		State: Active
+		Physical state: LinkUp
+		Rate: 400
+		Link layer: InfiniBand
+		Port GUID: 0x0011223344550002
+
+CA 'mlx5_2'
+	CA type: MT4131
+	Number of ports: 1
+	Port 1:
+		State: Active
+		Physical state: LinkUp
+		Rate: 400
+		Link layer: InfiniBand
+		Port GUID: 0x0011223344550003
+
+CA 'mlx5_3'
+	CA type: MT4131
+	Number of ports: 1
+	Port 1:
+		State: Active
+		Physical state: LinkUp
+		Rate: 400
+		Link layer: InfiniBand
+		Port GUID: 0x0011223344550004
+
+CA 'mlx5_4'
+	CA type: MT4131
+	Number of ports: 1
+	Port 1:
+		State: Active
+		Physical state: LinkUp
+		Rate: 400
+		Link layer: InfiniBand
+		Port GUID: 0x0011223344550005
+
+CA 'mlx5_5'
+	CA type: MT4131
+	Number of ports: 1
+	Port 1:
+		State: Active
+		Physical state: LinkUp
+		Rate: 400
+		Link layer: InfiniBand
+		Port GUID: 0x0011223344550006
+
+CA 'mlx5_6'
+	CA type: MT4131
+	Number of ports: 1
+	Port 1:
+		State: Down
+		Physical state: Polling
+		Rate: 10
+		Link layer: InfiniBand
+		Port GUID: 0x0011223344550007
+
+CA 'mlx5_7'
+	CA type: MT4131
+	Number of ports: 1
+	Port 1:
+		State: Active
+		Physical state: LinkUp
+		Rate: 400
+		Link layer: InfiniBand
+		Port GUID: 0x0011223344550008
+
+CA 'mlx5_8'
+	CA type: MT4131
+	Number of ports: 1
+	Port 1:
+		State: Active
+		Physical state: LinkUp
+		Rate: 400
+		Link layer: InfiniBand
+		Port GUID: 0x0011223344550009
+
+CA 'mlx5_9'
+	CA type: MT4131
+	Number of ports: 1
+	Port 1:
+		State: Active
+		Physical state: LinkUp
+		Rate: 400
+		Link layer: InfiniBand
+		Port GUID: 0x001122334455000a
+
+CA 'mlx5_10'
+	CA type: MT4131
+	Number of ports: 1
+	Port 1:
+		State: Active
+		Physical state: LinkUp
+		Rate: 400
+		Link layer: InfiniBand
+		Port GUID: 0x001122334455000b
+
+CA 'mlx5_11'
+	CA type: MT4131
+	Number of ports: 1
+	Port 1:
+		State: Down
+		Physical state: Polling
+		Rate: 10
+		Link layer: InfiniBand
+		Port GUID: 0x001122334455000c
+
+CA 'mlx5_12'
+	CA type: MT4131
+	Number of ports: 1
+	Port 1:
+		State: Active
+		Physical state: LinkUp
+		Rate: 400
+		Link layer: InfiniBand
+		Port GUID: 0x001122334455000d
+
+CA 'mlx5_13'
+	CA type: MT4131
+	Number of ports: 1
+	Port 1:
+		State: Active
+		Physical state: LinkUp
+		Rate: 400
+		Link layer: InfiniBand
+		Port GUID: 0x001122334455000e
+
+CA 'mlx5_14'
+	CA type: MT4131
+	Number of ports: 1
+	Port 1:
+		State: Active
+		Physical state: LinkUp
+		Rate: 400
+		Link layer: InfiniBand
+		Port GUID: 0x001122334455000f
+
+CA 'mlx5_15'
+	CA type: MT4131
+	Number of ports: 1
+	Port 1:
+		State: Active
+		Physical state: LinkUp
+		Rate: 400
+		Link layer: InfiniBand
+		Port GUID: 0x0011223344550010
+
+CA 'mlx5_16'
+	CA type: MT4129
+	Number of ports: 1
+	Port 1:
+		State: Active
+		Physical state: LinkUp
+		Rate: 400
+		Link layer: Ethernet
+		Port GUID: 0x001122334455ee01
+
+CA 'mlx5_17'
+	CA type: MT4129
+	Number of ports: 1
+	Port 1:
+		State: Active
+		Physical state: LinkUp
+		Rate: 400
+		Link layer: Ethernet
+		Port GUID: 0x001122334455ee02

@@ -107,6 +107,46 @@ class TestCli(unittest.TestCase):
             self.assertIn("ERROR:", err)
             self.assertFalse(missing_db.exists())
 
+    def test_evaluate_edge_case_bundles(self) -> None:
+        edge_dir = REPO_ROOT / "fixtures" / "edge_cases"
+        expected = (
+            ("node-10-pcie-revff-inaccessible", EXIT_ESCALATE_HUMAN, "ESCALATE_INACCESSIBLE_PCIE_FUNCTION"),
+            ("node-11-ib-dark-links-eth-filter", EXIT_ACTION_RECOMMENDED, "RESEAT_DARK_FABRIC_LINKS_AND_SWAP_LOOPBACK"),
+            ("node-12-ib-missing-enumeration", EXIT_ACTION_RECOMMENDED, "INSPECT_HCA_PCIE_AND_OSFP_PATH"),
+        )
+        for name, exp_rc, exp_action in expected:
+            with self.subTest(node=name):
+                code, out, err = self._run_cli(
+                    [
+                        "evaluate",
+                        str(edge_dir / name),
+                        "--rules",
+                        str(REPO_ROOT / "rulebook.toml"),
+                    ]
+                )
+                self.assertEqual(code, exp_rc)
+                self.assertEqual(err, "")
+                self.assertIn(exp_action, out)
+
+    def test_cli_repeat_reseat_escalates_with_repeat_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "repeat.db")
+            node = str(REPO_ROOT / "fixtures" / "fleet" / "node-03-pcie-downgrade")
+            rules = str(REPO_ROOT / "rulebook.toml")
+
+            rc1, out1, _ = self._run_cli(
+                ["evaluate", node, "--rules", rules, "--db", db, "--now", "2026-12-24T18:00:00Z"]
+            )
+            self.assertEqual(rc1, EXIT_ACTION_RECOMMENDED)
+            self.assertIn("RESEAT_AND_RETEST_PCIE_SLOT", out1)
+
+            rc2, out2, _ = self._run_cli(
+                ["evaluate", node, "--rules", rules, "--db", db, "--now", "2026-12-24T18:30:01Z"]
+            )
+            self.assertEqual(rc2, EXIT_ESCALATE_HUMAN)
+            self.assertIn("ESCALATE_REPEAT_HARDWARE_DEBUG", out2)
+            self.assertIn("REPEAT(2)", out2)
+
 
 if __name__ == "__main__":
     unittest.main()

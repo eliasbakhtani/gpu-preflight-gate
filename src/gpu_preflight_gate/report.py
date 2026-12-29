@@ -61,6 +61,8 @@ def format_decisions_table(decisions: Sequence[GateDecision]) -> str:
             flags.append(f"COOLDOWN({d.cooldown_remaining_seconds}s)")
         if d.flapping_tripped:
             flags.append(f"FLAP({d.flapping_count_in_window})")
+        if d.consecutive_repeat_count >= 2:
+            flags.append(f"REPEAT({d.consecutive_repeat_count})")
         if d.clock_skew_detected:
             flags.append("CLOCK_SKEW")
         top_sig = d.evidence[0] if d.evidence else "-"

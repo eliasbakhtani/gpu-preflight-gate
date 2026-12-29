@@ -17,6 +17,7 @@ from gpu_preflight_gate.parsers import (
     load_node_snapshot,
     parse_dmesg_xid,
     parse_ethtool_optics,
+    parse_ib_fabric,
     parse_ipmi_sel_sdr,
     parse_lspci_vv,
     parse_nvidia_smi,
@@ -53,6 +54,162 @@ class TestParsers(unittest.TestCase):
         rows = parse_nvidia_smi("# comment only\n", issues)
         self.assertEqual(rows, ())
         self.assertEqual(len(issues), 1)
+
+    def test_nvidia_smi_no_devices_found_does_not_emit_parse_issue(self) -> None:
+        issues: list[TelemetryParseIssue] = []
+        rows = parse_nvidia_smi("# header\nNo devices were found\n", issues)
+        self.assertEqual(rows, ())
+        self.assertEqual(issues, [])
+
+        issues_ci: list[TelemetryParseIssue] = []
+        rows_ci = parse_nvidia_smi("  NO DEVICES WERE FOUND  \n", issues_ci)
+        self.assertEqual(rows_ci, ())
+        self.assertEqual(issues_ci, [])
+
+    def test_dmesg_xid_flags_truncation_and_packaging_markers(self) -> None:
+        for marker in (
+            "[INCOMPLETE OUTPUT: buffer clipped]",
+            "PACKAGING IN PROGRESS - partial bundle",
+            "COMMAND TIMED OUT after 30s",
+            "TRUNCATED stream",
+            "CORRUPT log tail",
+        ):
+            with self.subTest(marker=marker):
+                issues: list[TelemetryParseIssue] = []
+                events = parse_dmesg_xid(f"{marker}\n", issues)
+                self.assertEqual(events, ())
+                self.assertEqual(len(issues), 1)
+
+    def test_lspci_rev_ff_and_width_x0_and_width_downgrade(self) -> None:
+        issues: list[TelemetryParseIssue] = []
+        raw = (
+            "0000:5b:00.0 3D controller: Generic Synthetic GPU Accelerator (rev ff)\n"
+            "\t!!! Unknown header type 7f\n"
+            "0000:3b:00.0 3D controller: Generic Synthetic GPU Accelerator (rev a1)\n"
+            "\tLnkCap:\tPort #0, Speed 32GT/s, Width x16\n"
+            "\tLnkSta:\tSpeed 2.5GT/s, Width x0\n"
+            "0000:7b:00.0 3D controller: Generic Synthetic GPU Accelerator (rev a1)\n"
+            "\tLnkCap:\tPort #0, Speed 32GT/s, Width x16\n"
+            "\tLnkSta:\tSpeed 32GT/s, Width x8\n"
+            "0000:9b:00.0 3D controller: Generic Synthetic GPU Accelerator (rev a1)\n"
+            "\tLnkCap:\tPort #0, Speed 32GT/s, Width x16\n"
+            "\tLnkSta:\tSpeed unknown, Width x0\n"
+        )
+        pcie = parse_lspci_vv(raw, issues)
+        self.assertEqual(issues, [])
+        self.assertEqual(len(pcie.rev_ff_devices), 1)
+        rev_ff_dev = pcie.rev_ff_devices[0]
+        self.assertEqual(rev_ff_dev.bdf, "0000:5b:00.0")
+        self.assertFalse(rev_ff_dev.is_downgraded)
+        self.assertFalse(rev_ff_dev.is_width_downgraded)
+
+        by_bdf = {d.bdf: d for d in pcie.devices}
+        self.assertEqual(by_bdf["0000:3b:00.0"].sta_width, 0)
+        self.assertTrue(by_bdf["0000:3b:00.0"].is_downgraded)
+        self.assertFalse(by_bdf["0000:3b:00.0"].is_width_downgraded)
+
+        self.assertTrue(by_bdf["0000:7b:00.0"].is_downgraded)
+        self.assertTrue(by_bdf["0000:7b:00.0"].is_width_downgraded)
+
+        self.assertEqual(by_bdf["0000:9b:00.0"].sta_speed_gts, 0.0)
+        self.assertEqual(by_bdf["0000:9b:00.0"].sta_width, 0)
+        self.assertTrue(by_bdf["0000:9b:00.0"].is_downgraded)
+
+    def test_parse_ib_fabric_filters_ethernet_and_tracks_down_and_missing(self) -> None:
+        issues: list[TelemetryParseIssue] = []
+        raw = (
+            "# expected_ib_ports: 4\n"
+            "# pci_hca_count: 3\n"
+            "CA 'mlx5_0'\n"
+            "\tCA type: MT4131\n"
+            "\tPort 1:\n"
+            "\t\tState: Active\n"
+            "\t\tPhysical state: LinkUp\n"
+            "\t\tRate: 400\n"
+            "\t\tLink layer: InfiniBand\n"
+            "\t\tPort GUID: 0x0011223344550001\n"
+            "CA 'mlx5_1'\n"
+            "\tCA type: MT4131\n"
+            "\tPort 1:\n"
+            "\t\tState: Down\n"
+            "\t\tPhysical state: Polling\n"
+            "\t\tRate: 10\n"
+            "\t\tLink layer: InfiniBand\n"
+            "\t\tPort GUID: 0x0011223344550002\n"
+            "CA 'mlx5_2'\n"
+            "\tCA type: MT4131\n"
+            "\tPort 1:\n"
+            "\t\tState: Active\n"
+            "\t\tPhysical state: LinkUp\n"
+            "\t\tRate: 400\n"
+            "\t\tLink layer: InfiniBand\n"
+            "\t\tPort GUID: 0x0011223344550003\n"
+            "CA 'mlx5_eth0'\n"
+            "\tCA type: MT4129\n"
+            "\tPort 1:\n"
+            "\t\tState: Active\n"
+            "\t\tPhysical state: LinkUp\n"
+            "\t\tRate: 400\n"
+            "\t\tLink layer: Ethernet\n"
+            "\t\tPort GUID: 0x001122334455ee01\n"
+        )
+        ib = parse_ib_fabric(raw, issues)
+        self.assertEqual(issues, [])
+        self.assertEqual(ib.present_ib_ports, 3)
+        self.assertEqual(ib.non_ib_filtered_count, 1)
+        self.assertEqual(ib.missing_enumeration_count, 1)
+        self.assertEqual(len(ib.down_ports), 1)
+        self.assertEqual(ib.down_ports[0].ca_name, "mlx5_1")
+
+    def test_parse_ib_fabric_fails_closed_on_invalid_inputs(self) -> None:
+        cases = {
+            "empty_no_ca": "# expected_ib_ports: 8\n",
+            "bad_header_count": (
+                "# expected_ib_ports: nope\n"
+                "CA 'mlx5_0'\n\tCA type: MT4131\n\tPort 1:\n\t\tState: Active\n"
+                "\t\tPhysical state: LinkUp\n\t\tRate: 400\n"
+                "\t\tLink layer: InfiniBand\n\t\tPort GUID: 0x1\n"
+            ),
+            "truncation_marker": (
+                "CA 'mlx5_0'\n\tCA type: MT4131\n\tPort 1:\n\t\tState: Active\n"
+                "\t\tPhysical state: LinkUp\n\t\tRate: 400\n"
+                "\t\tLink layer: InfiniBand\n\t\tPort GUID: 0x1\n"
+                "[INCOMPLETE OUTPUT]\n"
+            ),
+            "duplicate_nonzero_guid": (
+                "CA 'mlx5_0'\n\tCA type: MT4131\n\tPort 1:\n\t\tState: Active\n"
+                "\t\tPhysical state: LinkUp\n\t\tRate: 400\n"
+                "\t\tLink layer: InfiniBand\n\t\tPort GUID: 0x0011223344550001\n"
+                "CA 'mlx5_1'\n\tCA type: MT4131\n\tPort 1:\n\t\tState: Active\n"
+                "\t\tPhysical state: LinkUp\n\t\tRate: 400\n"
+                "\t\tLink layer: InfiniBand\n\t\tPort GUID: 0x0011223344550001\n"
+            ),
+            "pci_hca_count_below_ib_ports": (
+                "# expected_ib_ports: 2\n# pci_hca_count: 1\n"
+                "CA 'mlx5_0'\n\tCA type: MT4131\n\tPort 1:\n\t\tState: Active\n"
+                "\t\tPhysical state: LinkUp\n\t\tRate: 400\n"
+                "\t\tLink layer: InfiniBand\n\t\tPort GUID: 0x0011223344550001\n"
+                "CA 'mlx5_1'\n\tCA type: MT4131\n\tPort 1:\n\t\tState: Active\n"
+                "\t\tPhysical state: LinkUp\n\t\tRate: 400\n"
+                "\t\tLink layer: InfiniBand\n\t\tPort GUID: 0x0011223344550002\n"
+            ),
+        }
+        for name, raw in cases.items():
+            with self.subTest(case=name):
+                issues: list[TelemetryParseIssue] = []
+                parse_ib_fabric(raw, issues)
+                self.assertGreaterEqual(len(issues), 1, f"Expected parse issue for {name}")
+
+    def test_optional_ib_fabric_updates_input_sha256(self) -> None:
+        snap_5 = load_node_snapshot(REPO_ROOT / "fixtures" / "fleet" / "node-01-healthy")
+        snap_6 = load_node_snapshot(
+            REPO_ROOT / "fixtures" / "edge_cases" / "node-11-ib-dark-links-eth-filter"
+        )
+        self.assertEqual(snap_5.ib_fabric.present_ib_ports, 0)
+        self.assertEqual(snap_6.parse_issues, ())
+        self.assertEqual(snap_6.ib_fabric.present_ib_ports, 16)
+        self.assertEqual(snap_6.ib_fabric.non_ib_filtered_count, 2)
+        self.assertNotEqual(snap_5.input_sha256, snap_6.input_sha256)
 
     def test_dmesg_xid_detects_valid_and_truncated(self) -> None:
         issues: list[TelemetryParseIssue] = []

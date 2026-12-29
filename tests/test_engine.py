@@ -25,6 +25,7 @@ class TestPreflightEngine(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.rulebook = load_rulebook(REPO_ROOT / "rulebook.toml")
         cls.fleet = REPO_ROOT / "fixtures" / "fleet"
+        cls.edge_cases = REPO_ROOT / "fixtures" / "edge_cases"
         cls.now = datetime(2026, 12, 24, 18, 0, 0, tzinfo=UTC)
 
     def _eval(self, node_dir: Path, execute: bool = False):
@@ -111,6 +112,71 @@ class TestPreflightEngine(unittest.TestCase):
             self.assertEqual(dec.recommended_action, "ESCALATE_UNKNOWN_FAULT")
             self.assertFalse(dec.auto_dispatch_permitted)
             self.assertTrue(any("13" in ev for ev in dec.evidence))
+
+    def test_edge_case_pcie_rev_ff_fails_closed(self) -> None:
+        dec, _ = self._eval(
+            self.edge_cases / "node-10-pcie-revff-inaccessible", execute=True
+        )
+        self.assertEqual(dec.verdict, Verdict.ESCALATE_HUMAN)
+        self.assertEqual(dec.recommended_action, "ESCALATE_INACCESSIBLE_PCIE_FUNCTION")
+        self.assertFalse(dec.auto_dispatch_permitted)
+        self.assertEqual(dec.confidence, 0.0)
+        self.assertTrue(any("0000:5b:00.0" in ev and "rev ff" in ev for ev in dec.evidence))
+
+    def test_edge_case_ib_dark_links_filters_ethernet(self) -> None:
+        dec, _ = self._eval(
+            self.edge_cases / "node-11-ib-dark-links-eth-filter", execute=False
+        )
+        self.assertEqual(dec.verdict, Verdict.ACTION_RECOMMENDED)
+        self.assertEqual(
+            dec.recommended_action, "RESEAT_DARK_FABRIC_LINKS_AND_SWAP_LOOPBACK"
+        )
+        self.assertFalse(dec.auto_dispatch_permitted)
+        self.assertTrue(any("mlx5_6" in ev for ev in dec.evidence))
+        self.assertTrue(any("mlx5_11" in ev for ev in dec.evidence))
+        self.assertTrue(any("filtered 2 non-InfiniBand" in ev for ev in dec.evidence))
+
+    def test_edge_case_ib_missing_enumeration(self) -> None:
+        dec, _ = self._eval(
+            self.edge_cases / "node-12-ib-missing-enumeration", execute=False
+        )
+        self.assertEqual(dec.verdict, Verdict.ACTION_RECOMMENDED)
+        self.assertEqual(dec.recommended_action, "INSPECT_HCA_PCIE_AND_OSFP_PATH")
+        self.assertFalse(dec.auto_dispatch_permitted)
+        self.assertTrue(any("14/16" in ev for ev in dec.evidence))
+
+    def test_nvidia_smi_no_devices_found_fires_enumeration_shortfall(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            nd = Path(tmp) / "node-zero-gpus"
+            shutil.copytree(self.fleet / "node-01-healthy", nd)
+            (nd / "nvidia_smi.txt").write_text("No devices were found\n", encoding="utf-8")
+
+            dec, _ = self._eval(nd, execute=False)
+            self.assertEqual(dec.verdict, Verdict.ACTION_RECOMMENDED)
+            self.assertEqual(
+                dec.recommended_action, "QUARANTINE_NODE_AND_INSPECT_POWER_PCIE"
+            )
+            self.assertTrue(any("0/8 GPUs" in ev for ev in dec.evidence))
+
+    def test_pcie_downgrade_evidence_mentions_passive_retimer_path(self) -> None:
+        dec, _ = self._eval(self.fleet / "node-03-pcie-downgrade", execute=False)
+        self.assertTrue(
+            any("passive retimers/expansion cables have no BDF" in ev for ev in dec.evidence)
+        )
+
+    def test_healthy_ib_fabric_bundle_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            nd = Path(tmp) / "node-healthy-ib"
+            shutil.copytree(
+                self.edge_cases / "node-11-ib-dark-links-eth-filter", nd
+            )
+            ib_txt = (nd / "ib_fabric.txt").read_text(encoding="utf-8")
+            ib_txt = ib_txt.replace("State: Down\n\t\tPhysical state: Polling", "State: Active\n\t\tPhysical state: LinkUp")
+            (nd / "ib_fabric.txt").write_text(ib_txt, encoding="utf-8")
+
+            dec, _ = self._eval(nd, execute=False)
+            self.assertEqual(dec.verdict, Verdict.PASS)
+            self.assertEqual(dec.recommended_action, "READY_FOR_WORKLOAD")
 
 
 if __name__ == "__main__":

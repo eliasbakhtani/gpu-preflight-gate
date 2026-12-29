@@ -1,13 +1,13 @@
 # gpu-preflight-gate
 
-If a bad PCIe link or dropped GPU slips into a multi-hour burn-in, you lose the whole test slot. Naive triage scripts that act on the first matching rule also misroute correlated faults — telling someone to swap a GPU when a bad PSU or riser knocked out PCIe, GPU, and optics together. This checks five local diagnostic dumps (`nvidia-smi`, `dmesg` Xid, `lspci -vv`, `ipmitool` SEL/SDR, `ethtool -m`) against a TOML rulebook before burn-in and refuses to auto-act when subsystems disagree. Python 3.11+ stdlib only, with cooldown and flapping state in SQLite WAL.
+If a bad PCIe link, unreadable config space, dropped GPU, or dark InfiniBand port slips into a multi-hour burn-in, you lose the whole test slot. Naive triage scripts that act on the first matching rule also misroute correlated faults — telling someone to swap a GPU when a bad PSU or riser knocked out PCIe, GPU, and optics together. This checks five local diagnostic dumps (`nvidia-smi`, `dmesg` Xid, `lspci -vv`, `ipmitool` SEL/SDR, `ethtool -m`) plus optional `ibstat` fabric telemetry against a TOML rulebook before burn-in and refuses to auto-act when subsystems disagree. Python 3.11+ stdlib only, with cooldown, repeat-reseat escalation, and flapping state in SQLite WAL.
 
 Architecture note: [eliasbakhtani.github.io/gpu-preflight-gate](https://eliasbakhtani.github.io/gpu-preflight-gate/)
 
 ```mermaid
 flowchart LR
-    T["Telemetry Bundle\nnvidia-smi, dmesg, lspci,\nipmitool, ethtool -m"] --> P["Bounded Parsers\n10 MiB cap, finite floats"]
-    P --> G1{"Gate 1\nParse complete?"}
+    T["Telemetry Bundle\nnvidia-smi, dmesg, lspci,\nipmitool, ethtool -m,\noptional ibstat"] --> P["Bounded Parsers\n10 MiB cap, finite floats,\nEthernet IB filter"]
+    P --> G1{"Gate 1 / 1B\nParse complete &\nno PCIe rev ff?"}
     G1 -- "No" --> E["ESCALATE_HUMAN\nExit 20"]
     G1 -- "Yes" --> G2{"Gate 2\nXid / BMC listed?"}
     G2 -- "No" --> E
@@ -15,7 +15,7 @@ flowchart LR
     G3 -- "Conflict" --> E
     G3 -- "0 faults" --> OK["PASS\nExit 0"]
     G3 -- "1 group" --> ACT["ACTION_RECOMMENDED\nExit 10"]
-    OK & ACT & E --> S["SQLite WAL Store\nBEGIN IMMEDIATE, cooldown,\nflapping, clock-skew guard"]
+    OK & ACT & E --> S["SQLite WAL Store\nBEGIN IMMEDIATE, cooldown,\nrepeat-reseat escalation,\nflapping, clock-skew guard"]
 ```
 
 ## Quickstart
@@ -28,6 +28,7 @@ pip install -e .
 gpu-preflight-gate validate-rules
 gpu-preflight-gate demo --show-cooldown
 gpu-preflight-gate evaluate fixtures/fleet/node-03-pcie-downgrade --db /tmp/preflight.db --format json
+gpu-preflight-gate evaluate fixtures/edge_cases/node-10-pcie-revff-inaccessible
 gpu-preflight-gate history --db /tmp/preflight.db
 ```
 
@@ -37,10 +38,11 @@ Without installing:
 PYTHONPATH=src python3 -m gpu_preflight_gate validate-rules
 PYTHONPATH=src python3 -m gpu_preflight_gate demo --show-cooldown
 PYTHONPATH=src python3 -m gpu_preflight_gate evaluate fixtures/fleet/node-03-pcie-downgrade --db /tmp/preflight.db --format json
+PYTHONPATH=src python3 -m gpu_preflight_gate evaluate fixtures/edge_cases/node-10-pcie-revff-inaccessible
 PYTHONPATH=src python3 -m gpu_preflight_gate history --db /tmp/preflight.db
 ```
 
-Bundled fixtures under `fixtures/fleet/` are synthetic CLI captures; all commands run offline against local files and SQLite (`--execute` only records a simulated dispatch flag in SQLite).
+Bundled fixtures under `fixtures/fleet/` and `fixtures/edge_cases/` are synthetic CLI captures; all commands run offline against local files and SQLite (`--execute` only records a simulated dispatch flag in SQLite).
 
 ## Example output
 
@@ -54,7 +56,7 @@ NODE                         | VERDICT            | RECOMMENDED ACTION          
 -----------------------------+--------------------+----------------------------------------+------+------------+---------------------------------------------------------------------
 node-01-healthy              | PASS               | READY_FOR_WORKLOAD                     | 1.00 | DRY_RUN    | GPUs enumerated: 8/8, 0 Xid events, 0 uncorrected ECC               
 node-02-xid48-dbe            | ACTION_RECOMMENDED | QUARANTINE_DRAIN_AND_RMA_GPU           | 0.99 | DRY_RUN    | Kernel Xid 48 on PCI 0000:5b:00                                     
-node-03-pcie-downgrade       | ACTION_RECOMMENDED | RESEAT_AND_RETEST_PCIE_SLOT            | 0.91 | DRY_RUN    | PCIe 0000:3b:00.0: LnkCap 32GT/s x16 -> LnkSta 16GT/s x8            
+node-03-pcie-downgrade       | ACTION_RECOMMENDED | RESEAT_AND_RETEST_PCIE_SLOT            | 0.91 | DRY_RUN    | PCIe 0000:3b:00.0: LnkCap 32GT/s x16 -> LnkSta 16GT/s x8 (passive...
 node-04-optical-dom-ber      | ACTION_RECOMMENDED | CLEAN_OR_REPLACE_OPTIC_AND_LINK_RETEST | 0.92 | DRY_RUN    | Optic eth_fab2: min_rx=-14.82 dBm (limit -12.0 dBm), rx_low_alarm...
 node-05-ipmi-psu-thermal     | ACTION_RECOMMENDED | ESCALATE_FACILITY_AND_POWER_CHECK      | 0.95 | DRY_RUN    | BMC power fault: SEL[103] Power Supply PSU2_Status: Power Supply ...
 node-06-multi-fault-conflict | ESCALATE_HUMAN     | ESCALATE_MULTI_FAULT_CONFLICT          | 0.00 | DRY_RUN    | Conflicting/multi-subsystem matches: gpu-xid79-fallen-off-bus (gp...
@@ -69,7 +71,7 @@ NODE                         | VERDICT            | RECOMMENDED ACTION          
 -----------------------------+--------------------+----------------------------------------+------+-------------------------+---------------------------------------------------------------------
 node-01-healthy              | PASS               | READY_FOR_WORKLOAD                     | 1.00 | DRY_RUN                 | GPUs enumerated: 8/8, 0 Xid events, 0 uncorrected ECC               
 node-02-xid48-dbe            | ACTION_RECOMMENDED | QUARANTINE_DRAIN_AND_RMA_GPU           | 0.99 | DRY_RUN,COOLDOWN(3540s) | Kernel Xid 48 on PCI 0000:5b:00                                     
-node-03-pcie-downgrade       | ACTION_RECOMMENDED | RESEAT_AND_RETEST_PCIE_SLOT            | 0.91 | DRY_RUN,COOLDOWN(1740s) | PCIe 0000:3b:00.0: LnkCap 32GT/s x16 -> LnkSta 16GT/s x8            
+node-03-pcie-downgrade       | ACTION_RECOMMENDED | RESEAT_AND_RETEST_PCIE_SLOT            | 0.91 | DRY_RUN,COOLDOWN(1740s) | PCIe 0000:3b:00.0: LnkCap 32GT/s x16 -> LnkSta 16GT/s x8 (passive...
 node-04-optical-dom-ber      | ACTION_RECOMMENDED | CLEAN_OR_REPLACE_OPTIC_AND_LINK_RETEST | 0.92 | DRY_RUN,COOLDOWN(1140s) | Optic eth_fab2: min_rx=-14.82 dBm (limit -12.0 dBm), rx_low_alarm...
 node-05-ipmi-psu-thermal     | ACTION_RECOMMENDED | ESCALATE_FACILITY_AND_POWER_CHECK      | 0.95 | DRY_RUN,COOLDOWN(1740s) | BMC power fault: SEL[103] Power Supply PSU2_Status: Power Supply ...
 node-06-multi-fault-conflict | ESCALATE_HUMAN     | ESCALATE_MULTI_FAULT_CONFLICT          | 0.00 | DRY_RUN,COOLDOWN(1740s) | Conflicting/multi-subsystem matches: gpu-xid79-fallen-off-bus (gp...
@@ -87,7 +89,7 @@ Single-node JSON output filtered to key decision fields (`gpu-preflight-gate eva
   "recommended_action": "ESCALATE_MULTI_FAULT_CONFLICT",
   "auto_dispatch_permitted": false,
   "confidence": 0.0,
-  "fingerprint": "15c9d56bee4ebee2272afac5",
+  "fingerprint": "265bfe9b22651bb3fcf26e05",
   "matched_rules": [
     "gpu-xid79-fallen-off-bus",
     "gpu-enumeration-shortfall",
@@ -105,12 +107,26 @@ Single-node JSON output filtered to key decision fields (`gpu-preflight-gate eva
 | --- | --- |
 | `0` | All evaluated nodes returned `PASS` (or `validate-rules` / `history` succeeded). |
 | `10` | One or more nodes returned `ACTION_RECOMMENDED` (single consistent fault group). |
-| `20` | One or more nodes returned `ESCALATE_HUMAN` (incomplete telemetry, unlisted Xid/BMC event, multi-fault conflict, flapping breaker, or backward clock skew). |
+| `20` | One or more nodes returned `ESCALATE_HUMAN` (incomplete telemetry, PCIe `rev ff`, unlisted Xid/BMC event, multi-fault conflict, repeat physical reseat escalation, flapping breaker, or backward clock skew). |
 | `2` | Invalid CLI usage, missing target directory, or rulebook schema validation failure. |
 
 ## Operational integration
 
-Slurm `Prolog` wrapper (exits non-zero so `slurmd` auto-drains the node on failure without calling `scontrol` from inside `Prolog`):
+Bare-metal `systemd` oneshot gate before burn-in (`gpu-burnin.service` sets `Requires=gpu-preflight-gate.service` and `After=gpu-preflight-gate.service`):
+
+```ini
+[Unit]
+Description=Bare-metal GPU node pre-burn-in hardware gate
+Before=gpu-burnin.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/gpu-preflight-gate evaluate /var/run/gpu-telemetry/local --rules /etc/gpu-preflight-gate/rulebook.toml --db /var/lib/gpu-preflight-gate/state.db --format json
+```
+
+Any exit code of `10`, `20`, or `2` marks the unit failed and blocks `gpu-burnin.service` from starting until the node is inspected or repaired.
+
+Optional scheduler example — Slurm `Prolog` wrapper (exits non-zero so `slurmd` auto-drains the node on failure without calling `scontrol` from inside `Prolog`):
 
 ```bash
 #!/usr/bin/env bash
@@ -147,45 +163,35 @@ case "$rc" in
 esac
 ```
 
-`systemd` oneshot unit gating a pre-burn-in service (`Requires=gpu-preflight-gate.service` and `After=gpu-preflight-gate.service`):
-
-```ini
-[Unit]
-Description=GPU node pre-flight hardware gate
-Before=gpu-burnin.service
-
-[Service]
-Type=oneshot
-ExecStart=/usr/local/bin/gpu-preflight-gate evaluate /var/run/gpu-telemetry/local --rules /etc/gpu-preflight-gate/rulebook.toml --db /var/lib/gpu-preflight-gate/state.db --format json
-```
-
-Any exit code of `10`, `20`, or `2` marks the unit failed and prevents `gpu-burnin.service` from starting.
-
 ## Throughput
 
-`python3 scripts/bench_fleet.py` runs 100 end-to-end node evaluations (cached local fixture reads, parsing, rule evaluation, and SQLite WAL `BEGIN IMMEDIATE` commit): ~`300 nodes/sec` (`334 ms` total, `p50 3.2 ms`, `p99 6.2 ms` on Python 3.13).
+`python3 scripts/bench_fleet.py` runs 100 end-to-end node evaluations (cached local fixture reads, parsing, rule evaluation, and SQLite WAL `BEGIN IMMEDIATE` commit): ~`110–300 nodes/sec` depending on host OS filesystem/SQLite sync latency (`p50 3–8 ms` on Python 3.13).
 
 ## Design notes
 
 - All rules are evaluated before deciding, so simultaneous cross-subsystem faults escalate to `ESCALATE_MULTI_FAULT_CONFLICT` instead of letting priority order hide a shared chassis or power issue.
 - Multiple matches within the same `fault_group` and `action` (for example Xid 48, uncorrected ECC, and row-remap failure) combine evidence and raise confidence instead of conflicting.
+- PCIe endpoints returning `(rev ff)` (`0xff` config space) fail closed in Gate 1B (`ESCALATE_INACCESSIBLE_PCIE_FUNCTION`) instead of treating unreadable config space as a missing `LnkCap`/`LnkSta` parse error or blaming the endpoint card over a riser, retimer, or power rail. Downgraded link evidence also notes that passive retimers and expansion cables have no BDF so technicians verify the full physical path.
+- Optional `ib_fabric.txt` (`ibstat`-style) telemetry separates HCA enumeration shortfalls (`INSPECT_HCA_PCIE_AND_OSFP_PATH`) from dark/polling fabric links (`RESEAT_DARK_FABRIC_LINKS_AND_SWAP_LOOPBACK`), filters out `Link layer: Ethernet` ports so 400G Ethernet adapters never cause false InfiniBand port overcounts, and fails closed on duplicate non-zero Port GUIDs, truncation markers, or `pci_hca_count < len(ib_ports)`.
+- Explicit `nvidia-smi` `"No devices were found"` routes cleanly to `gpu-enumeration-shortfall` (`0/8 GPUs`) rather than a parse error, while empty files, malformed CSV, and collector truncation/packaging-race markers (`[INCOMPLETE OUTPUT`, `PACKAGING IN PROGRESS`, `COMMAND TIMED OUT`, `TRUNCATED`, `CORRUPT`) fail closed.
+- Repeat physical reseats (`RESEAT_AND_RETEST_PCIE_SLOT`, `CLEAN_OR_REPLACE_OPTIC_AND_LINK_RETEST`, `RESEAT_DARK_FABRIC_LINKS_AND_SWAP_LOOPBACK`) on the exact same fingerprint after cooldown within the flapping window escalate on repeat #2 to `ESCALATE_REPEAT_HARDWARE_DEBUG` (`REPEAT(2)`) so repair flow moves to component swap/debug instead of repeating a reseat that did not clear the fault.
 - `known_xid_codes` acts as an allowlist. `node-07-unknown-xid` emits Xid `149` (NVIDIA NVLink `NETIR_LINK_EVT`), intentionally omitted from `rulebook.toml` to verify fail-closed escalation when driver releases add codes ahead of rulebook updates.
 - `rulebook.toml` uses `tomllib` so duplicate keys fail at parse time, and the rulebook loader validates schema version, metric/action allowlists, strict int-vs-bool types, and optical threshold bounds before evaluation.
-- State transitions execute inside a single SQLite WAL `BEGIN IMMEDIATE` transaction (`busy_timeout=5000`), avoiding check-then-act races across parallel workers.
-- Cooldowns and flapping counters are keyed by `(node_id, fingerprint, execution_mode)` so `DRY_RUN` polling never suppresses a subsequent `--execute` run, and once `ESCALATE_FLAPPING_NODE` trips, cooldown-suppressed repeats preserve `ESCALATE_HUMAN`.
+- State transitions execute inside a single SQLite WAL `BEGIN IMMEDIATE` transaction (`busy_timeout=5000`), avoiding check-then-act races across parallel workers. Cooldowns and flapping counters are keyed by `(node_id, fingerprint, execution_mode)` so `DRY_RUN` polling never suppresses `--execute`, and cooldown-suppressed repeats preserve `ESCALATE_HUMAN` verdicts.
 - Parsers cap input files at 10 MiB, reject `NaN`/`Inf` floats and `[N/A]`/`[Not Supported]` tokens, ignore deasserted IPMI SEL entries, and match `(?<!non-)critical` so `Non-critical` sensors do not trigger critical faults.
 
 ## Known limitations
 
-- Idle PCIe ASPM/P8 can drop `LnkSta` speed below `LnkCap` without a hardware fault; separating width downgrades from idle speed drops is tracked in issues.
-- `lspci -vv` parsing expects GPU endpoint blocks with `LnkCap`/`LnkSta` rather than full-host captures containing bridges or VGA devices.
+- Idle PCIe ASPM/P8 can drop `LnkSta` speed below `LnkCap` without a hardware fault; `PcieDeviceRecord.is_width_downgraded` separates width downgrades from speed-only drops, but the default rule still gates on any speed or width downgrade until idle-P8 speed policy is tuned per platform.
+- `lspci -vv` parsing expects GPU endpoint blocks (with `LnkCap`/`LnkSta` or `(rev ff)`) rather than full-host captures containing bridges or VGA devices.
 - `dmesg` Xid parsing does not scope by boot ID or journal cursor yet, and `nvidia-smi` input expects flat CSV rather than `-q` volatile vs. aggregate ECC fields.
 
 ## Layout
 
 - `rulebook.toml`: declarative rulebook, Xid allowlist, and optical thresholds
 - `src/gpu_preflight_gate/`: `models.py`, `parsers.py`, `rulebook.py`, `engine.py`, `store.py`, `report.py`, `cli.py`
-- `fixtures/fleet/`: 9 synthetic node telemetry bundles (see [fixtures/README.md](fixtures/README.md))
+- `fixtures/fleet/`: 9 synthetic fleet node telemetry bundles
+- `fixtures/edge_cases/`: 3 synthetic floor edge-case bundles (PCIe `rev ff`, IB dark links with Ethernet filter, IB missing enumeration; see [fixtures/README.md](fixtures/README.md))
 - `tests/`: unit, concurrency, parser, rulebook, and CLI tests (`PYTHONPATH=src python3 -m unittest discover -s tests -v`)
 - `scripts/bench_fleet.py`: 100-node end-to-end SQLite WAL benchmark
 - `docs/index.html`: static architecture note

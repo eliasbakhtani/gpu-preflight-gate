@@ -17,6 +17,7 @@ if str(SRC_DIR) not in sys.path:
 from gpu_preflight_gate.engine import evaluate_snapshot
 from gpu_preflight_gate.models import Verdict
 from gpu_preflight_gate.parsers import load_node_snapshot
+from gpu_preflight_gate.report import format_decisions_table
 from gpu_preflight_gate.rulebook import load_rulebook
 from gpu_preflight_gate.store import PreflightStateStore
 
@@ -186,6 +187,67 @@ class TestPreflightStateStore(unittest.TestCase):
                 results = list(pool.map(worker, range(6)))
 
             self.assertEqual(sum(1 for permitted in results if permitted), 1)
+
+    def test_repeat_physical_reseat_escalates_on_second_occurrence(self) -> None:
+        cases = (
+            (self.fleet / "node-03-pcie-downgrade", 1801),
+            (self.fleet / "node-04-optical-dom-ber", 1201),
+            (REPO_ROOT / "fixtures" / "edge_cases" / "node-11-ib-dark-links-eth-filter", 1201),
+        )
+        t0 = datetime(2026, 12, 24, 18, 0, 0, tzinfo=UTC)
+
+        for node_dir, step_s in cases:
+            with self.subTest(node=node_dir.name):
+                snap = load_node_snapshot(node_dir)
+                with PreflightStateStore(":memory:") as store:
+                    raw1, cd1 = evaluate_snapshot(snap, self.rulebook, execute=False, now_utc=t0)
+                    d1 = store.apply_and_record(
+                        raw1,
+                        cooldown_seconds=cd1,
+                        flapping_window_seconds=self.rulebook.flapping_window_seconds,
+                        flapping_threshold=self.rulebook.flapping_threshold,
+                    )
+                    self.assertEqual(d1.verdict, Verdict.ACTION_RECOMMENDED)
+                    self.assertEqual(d1.consecutive_repeat_count, 1)
+
+                    # After cooldown expires (still inside 3600s window), identical physical reseat escalates
+                    raw2, cd2 = evaluate_snapshot(
+                        snap,
+                        self.rulebook,
+                        execute=False,
+                        now_utc=t0 + timedelta(seconds=step_s),
+                    )
+                    d2 = store.apply_and_record(
+                        raw2,
+                        cooldown_seconds=cd2,
+                        flapping_window_seconds=self.rulebook.flapping_window_seconds,
+                        flapping_threshold=self.rulebook.flapping_threshold,
+                    )
+                    self.assertEqual(d2.verdict, Verdict.ESCALATE_HUMAN)
+                    self.assertEqual(d2.recommended_action, "ESCALATE_REPEAT_HARDWARE_DEBUG")
+                    self.assertFalse(d2.auto_dispatch_permitted)
+                    self.assertEqual(d2.confidence, 0.0)
+                    self.assertEqual(d2.consecutive_repeat_count, 2)
+                    self.assertEqual(d2.to_dict()["consecutive_repeat_count"], 2)
+                    self.assertIn("REPEAT(2)", format_decisions_table([d2]))
+
+                    # Cooldown echo preserves repeat escalation
+                    raw3, cd3 = evaluate_snapshot(
+                        snap,
+                        self.rulebook,
+                        execute=False,
+                        now_utc=t0 + timedelta(seconds=step_s + 30),
+                    )
+                    d3 = store.apply_and_record(
+                        raw3,
+                        cooldown_seconds=cd3,
+                        flapping_window_seconds=self.rulebook.flapping_window_seconds,
+                        flapping_threshold=self.rulebook.flapping_threshold,
+                    )
+                    self.assertTrue(d3.suppressed_by_cooldown)
+                    self.assertEqual(d3.verdict, Verdict.ESCALATE_HUMAN)
+                    self.assertEqual(d3.recommended_action, "ESCALATE_REPEAT_HARDWARE_DEBUG")
+                    self.assertEqual(d3.consecutive_repeat_count, 2)
 
 
 if __name__ == "__main__":

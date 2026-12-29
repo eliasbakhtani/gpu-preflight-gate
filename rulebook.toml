@@ -165,6 +165,22 @@ op = "gt"
 value = 0
 
 [[rules]]
+id = "ib-hca-enumeration-shortfall"
+priority = 42
+subsystem = "inventory"
+fault_group = "ib_hca_enumeration"
+severity = "critical"
+action = "INSPECT_HCA_PCIE_AND_OSFP_PATH"
+auto_executable = false
+confidence = 0.92
+cooldown_seconds = 1800
+rationale = "Fewer InfiniBand HCA ports enumerated than expected node fabric topology; inspect HCA PCIe seating, riser/retimer path, and OSFP cage before burn-in."
+[[rules.conditions]]
+metric = "ib.missing_enumeration_count"
+op = "gt"
+value = 0
+
+[[rules]]
 id = "pcie-uncorrectable-aer-fault"
 priority = 45
 subsystem = "pcie"
@@ -193,6 +209,26 @@ cooldown_seconds = 1200
 rationale = "Optical transceiver DOM reports Rx power low alarm or Rx optical power below configured dBm threshold; clean fiber end-face or swap transceiver and rerun link check."
 [[rules.conditions]]
 metric = "optics.low_rx_alarm_count"
+op = "gt"
+value = 0
+
+[[rules]]
+id = "ib-fabric-links-down"
+priority = 52
+subsystem = "optics"
+fault_group = "ib_fabric_link_down"
+severity = "critical"
+action = "RESEAT_DARK_FABRIC_LINKS_AND_SWAP_LOOPBACK"
+auto_executable = false
+confidence = 0.90
+cooldown_seconds = 1200
+rationale = "All expected InfiniBand HCA ports enumerated, but one or more fabric links are not Active/LinkUp; reseat dark links and verify with a known-good loopback."
+[[rules.conditions]]
+metric = "ib.missing_enumeration_count"
+op = "eq"
+value = 0
+[[rules.conditions]]
+metric = "ib.down_link_count"
 op = "gt"
 value = 0
 

@@ -25,6 +25,14 @@ from typing import Any, Self
 
 from gpu_preflight_gate.models import GateDecision, Verdict
 
+_PHYSICAL_RESEAT_ACTIONS = frozenset(
+    {
+        "RESEAT_AND_RETEST_PCIE_SLOT",
+        "CLEAN_OR_REPLACE_OPTIC_AND_LINK_RETEST",
+        "RESEAT_DARK_FABRIC_LINKS_AND_SWAP_LOOPBACK",
+    }
+)
+
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS evaluations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -39,6 +47,7 @@ CREATE TABLE IF NOT EXISTS evaluations (
     fingerprint TEXT NOT NULL,
     suppressed_by_cooldown INTEGER NOT NULL DEFAULT 0,
     flapping_tripped INTEGER NOT NULL DEFAULT 0,
+    consecutive_repeat_count INTEGER NOT NULL DEFAULT 1,
     clock_skew_detected INTEGER NOT NULL DEFAULT 0,
     rulebook_sha256 TEXT NOT NULL,
     input_sha256 TEXT NOT NULL,
@@ -60,6 +69,7 @@ CREATE TABLE IF NOT EXISTS cooldowns (
     verdict TEXT NOT NULL,
     recommended_action TEXT NOT NULL,
     flapping_tripped INTEGER NOT NULL DEFAULT 0,
+    consecutive_repeat_count INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY (node_id, fingerprint, execution_mode)
 );
 """
@@ -166,7 +176,7 @@ class PreflightStateStore:
                 row = cur.execute(
                     """
                     SELECT last_action_epoch_s, cooldown_until_epoch_s, verdict,
-                           recommended_action, flapping_tripped
+                           recommended_action, flapping_tripped, consecutive_repeat_count
                     FROM cooldowns
                     WHERE node_id = ? AND fingerprint = ? AND execution_mode = ?
                     """,
@@ -181,11 +191,13 @@ class PreflightStateStore:
                     stored_verdict = Verdict(str(row["verdict"]))
                     stored_action = str(row["recommended_action"])
                     stored_flapping = bool(row["flapping_tripped"])
+                    stored_repeat = int(row["consecutive_repeat_count"])
                     final_decision = replace(
                         decision,
                         verdict=stored_verdict,
                         recommended_action=stored_action,
                         flapping_tripped=stored_flapping,
+                        consecutive_repeat_count=stored_repeat,
                         suppressed_by_cooldown=True,
                         cooldown_remaining_seconds=remaining,
                         auto_dispatch_permitted=False,
@@ -233,24 +245,74 @@ class PreflightStateStore:
                             ),
                         )
                     else:
-                        final_decision = replace(
-                            decision,
-                            flapping_count_in_window=total_in_window,
-                        )
+                        same_fp_row = cur.execute(
+                            """
+                            SELECT COUNT(*) AS cnt
+                            FROM evaluations
+                            WHERE node_id = ?
+                              AND fingerprint = ?
+                              AND execution_mode = ?
+                              AND epoch_s >= ?
+                              AND epoch_s <= ?
+                              AND verdict != ?
+                              AND suppressed_by_cooldown = 0
+                              AND clock_skew_detected = 0
+                            """,
+                            (
+                                decision.node_id,
+                                decision.fingerprint,
+                                mode_str,
+                                window_start,
+                                epoch_s,
+                                Verdict.PASS.value,
+                            ),
+                        ).fetchone()
+                        prior_same_fp = int(same_fp_row["cnt"]) if same_fp_row else 0
+                        consecutive_repeat_count = prior_same_fp + 1
+
+                        if (
+                            decision.verdict == Verdict.ACTION_RECOMMENDED
+                            and decision.recommended_action in _PHYSICAL_RESEAT_ACTIONS
+                            and consecutive_repeat_count >= 2
+                        ):
+                            final_decision = replace(
+                                decision,
+                                verdict=Verdict.ESCALATE_HUMAN,
+                                recommended_action="ESCALATE_REPEAT_HARDWARE_DEBUG",
+                                auto_dispatch_permitted=False,
+                                confidence=0.0,
+                                flapping_count_in_window=total_in_window,
+                                consecutive_repeat_count=consecutive_repeat_count,
+                                rationale=(
+                                    f"Repeat #{consecutive_repeat_count} on identical fault "
+                                    f"fingerprint ({decision.fingerprint}): prior reseat "
+                                    f"({decision.recommended_action}) did not clear the fault. "
+                                    f"Check repair history and move to component swap/debug "
+                                    f"instead of repeating the reseat."
+                                ),
+                            )
+                        else:
+                            final_decision = replace(
+                                decision,
+                                flapping_count_in_window=total_in_window,
+                                consecutive_repeat_count=consecutive_repeat_count,
+                            )
 
                     if cooldown_seconds > 0:
                         cur.execute(
                             """
                             INSERT INTO cooldowns (
                                 node_id, fingerprint, execution_mode, last_action_epoch_s,
-                                cooldown_until_epoch_s, verdict, recommended_action, flapping_tripped
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                                cooldown_until_epoch_s, verdict, recommended_action,
+                                flapping_tripped, consecutive_repeat_count
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                             ON CONFLICT(node_id, fingerprint, execution_mode) DO UPDATE SET
                                 last_action_epoch_s = excluded.last_action_epoch_s,
                                 cooldown_until_epoch_s = excluded.cooldown_until_epoch_s,
                                 verdict = excluded.verdict,
                                 recommended_action = excluded.recommended_action,
-                                flapping_tripped = excluded.flapping_tripped
+                                flapping_tripped = excluded.flapping_tripped,
+                                consecutive_repeat_count = excluded.consecutive_repeat_count
                             """,
                             (
                                 final_decision.node_id,
@@ -261,6 +323,7 @@ class PreflightStateStore:
                                 final_decision.verdict.value,
                                 final_decision.recommended_action,
                                 int(final_decision.flapping_tripped),
+                                final_decision.consecutive_repeat_count,
                             ),
                         )
 
@@ -270,9 +333,9 @@ class PreflightStateStore:
                 INSERT INTO evaluations (
                     node_id, timestamp_utc, epoch_s, verdict, recommended_action,
                     execution_mode, auto_dispatch_permitted, confidence, fingerprint,
-                    suppressed_by_cooldown, flapping_tripped, clock_skew_detected,
-                    rulebook_sha256, input_sha256, evidence_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    suppressed_by_cooldown, flapping_tripped, consecutive_repeat_count,
+                    clock_skew_detected, rulebook_sha256, input_sha256, evidence_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     final_decision.node_id,
@@ -286,6 +349,7 @@ class PreflightStateStore:
                     final_decision.fingerprint,
                     int(final_decision.suppressed_by_cooldown),
                     int(final_decision.flapping_tripped),
+                    final_decision.consecutive_repeat_count,
                     int(final_decision.clock_skew_detected),
                     final_decision.rulebook_sha256,
                     final_decision.input_sha256,
@@ -340,6 +404,7 @@ class PreflightStateStore:
                     "fingerprint": str(r["fingerprint"]),
                     "suppressed_by_cooldown": bool(r["suppressed_by_cooldown"]),
                     "flapping_tripped": bool(r["flapping_tripped"]),
+                    "consecutive_repeat_count": int(r["consecutive_repeat_count"]),
                     "clock_skew_detected": bool(r["clock_skew_detected"]),
                     "rulebook_sha256": str(r["rulebook_sha256"]),
                     "input_sha256": str(r["input_sha256"]),

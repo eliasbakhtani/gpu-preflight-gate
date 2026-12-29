@@ -39,6 +39,7 @@ def extract_metrics(snapshot: NodeSnapshot, rulebook: Rulebook) -> dict[str, Any
         "gpu.max_temp_c": snapshot.gpu.max_temp_c,
         "pcie.downgraded_device_count": len(snapshot.pcie.downgraded_devices),
         "pcie.aer_uncorrectable_count": len(snapshot.pcie.aer_uncorrectable_devices),
+        "pcie.rev_ff_count": len(snapshot.pcie.rev_ff_devices),
         "bmc.psu_fault_count": len(snapshot.bmc.active_psu_faults),
         "bmc.critical_thermal_count": len(snapshot.bmc.active_critical_thermals),
         "optics.low_rx_alarm_count": len(
@@ -48,6 +49,8 @@ def extract_metrics(snapshot: NodeSnapshot, rulebook: Rulebook) -> dict[str, Any
             snapshot.optics.high_ber_or_down_ports(rulebook.optical_ber_max)
         ),
         "optics.temp_high_alarm_count": len(snapshot.optics.temp_high_alarm_ports),
+        "ib.missing_enumeration_count": snapshot.ib_fabric.missing_enumeration_count,
+        "ib.down_link_count": len(snapshot.ib_fabric.down_ports),
     }
 
 
@@ -91,10 +94,16 @@ def _collect_hardware_details(snapshot: NodeSnapshot, rulebook: Rulebook) -> lis
             )
         if dev.temp_c >= 88.0:
             details.append(f"GPU{dev.index} ({dev.pci_bus_id}): critical temp={dev.temp_c:.1f}C")
+    for pdev in snapshot.pcie.rev_ff_devices:
+        details.append(
+            f"PCIe {pdev.bdf}: inaccessible config space (rev ff); "
+            "cannot isolate card vs riser/retimer/power"
+        )
     for pdev in snapshot.pcie.downgraded_devices:
         details.append(
             f"PCIe {pdev.bdf}: LnkCap {pdev.cap_speed_gts:g}GT/s x{pdev.cap_width} -> "
-            f"LnkSta {pdev.sta_speed_gts:g}GT/s x{pdev.sta_width}"
+            f"LnkSta {pdev.sta_speed_gts:g}GT/s x{pdev.sta_width} "
+            "(passive retimers/expansion cables have no BDF; verify full physical path)"
         )
     for pdev in snapshot.pcie.aer_uncorrectable_devices:
         details.append(
@@ -120,6 +129,27 @@ def _collect_hardware_details(snapshot: NodeSnapshot, rulebook: Rulebook) -> lis
         details.append(
             f"Optic {port.interface}: module_temp_c={port.module_temp_c}, temp_high_alarm=True"
         )
+    ib = snapshot.ib_fabric
+    if ib.ports or ib.expected_ib_ports is not None:
+        if ib.missing_enumeration_count > 0:
+            pci_note = (
+                f", pci_hca_count={ib.pci_hca_count}"
+                if ib.pci_hca_count is not None
+                else ""
+            )
+            details.append(
+                f"IB fabric enumeration shortfall: {ib.present_ib_ports}/{ib.expected_ib_ports} "
+                f"IB ports enumerated (missing={ib.missing_enumeration_count}{pci_note})"
+            )
+        for ib_port in ib.down_ports:
+            details.append(
+                f"IB port {ib_port.ca_name}:{ib_port.port_num} ({ib_port.ca_type}): "
+                f"state={ib_port.state}, phys_state={ib_port.phys_state}"
+            )
+        if ib.non_ib_filtered_count > 0:
+            details.append(
+                f"IB fabric filtered {ib.non_ib_filtered_count} non-InfiniBand (Ethernet) port(s)"
+            )
     return details
 
 
@@ -187,6 +217,38 @@ def evaluate_snapshot(
                 input_sha256=snapshot.input_sha256,
             ),
             900,
+        )
+
+    # GATE 1B: Inaccessible PCIe config space (rev ff) -> FAIL CLOSED
+    if snapshot.pcie.rev_ff_devices:
+        action = "ESCALATE_INACCESSIBLE_PCIE_FUNCTION"
+        rev_ff_lines = [line for line in hw_details if "(rev ff)" in line]
+        other_lines = [line for line in hw_details if "(rev ff)" not in line]
+        evidence = tuple(rev_ff_lines + other_lines)
+        fp = compute_fingerprint(
+            snapshot.node_id, Verdict.ESCALATE_HUMAN, action, (), evidence
+        )
+        return (
+            GateDecision(
+                node_id=snapshot.node_id,
+                timestamp_utc=ts_iso,
+                verdict=Verdict.ESCALATE_HUMAN,
+                recommended_action=action,
+                execution_mode=mode,
+                auto_dispatch_permitted=False,
+                confidence=0.0,
+                rationale=(
+                    "Fail-closed gate tripped: PCIe config space returned rev ff "
+                    "(unreadable riser, retimer, power rail, or upstream bridge path). "
+                    "Inaccessible evidence does not prove a defective card; escalate for "
+                    "physical path isolation."
+                ),
+                evidence=evidence,
+                fingerprint=fp,
+                rulebook_sha256=rulebook.sha256,
+                input_sha256=snapshot.input_sha256,
+            ),
+            1800,
         )
 
     # Evaluate all rules deterministically so multi-fault conflicts are NEVER hidden.
@@ -375,12 +437,17 @@ def evaluate_snapshot(
         )
 
     # GATE 4: All checks clean -> PASS
-    pass_evidence = (
+    pass_lines = [
         f"GPUs enumerated: {snapshot.gpu.detected_count}/{snapshot.gpu.expected_gpu_count}, 0 Xid events, 0 uncorrected ECC",
         f"PCIe endpoints verified: {len(snapshot.pcie.devices)} at advertised LnkCap, 0 AER uncorrectable flags",
         f"IPMI sensors verified: {len(snapshot.bmc.sdr_readings)} SDR OK, 0 active PSU/thermal SEL faults",
         f"Optics verified: {len(snapshot.optics.ports)} links up with nominal DOM Rx power and BER",
-    )
+    ]
+    if snapshot.ib_fabric.ports or snapshot.ib_fabric.expected_ib_ports is not None:
+        pass_lines.append(
+            f"IB fabric verified: {snapshot.ib_fabric.present_ib_ports} Active/LinkUp IB ports"
+        )
+    pass_evidence = tuple(pass_lines)
     fp = compute_fingerprint(snapshot.node_id, Verdict.PASS, "READY_FOR_WORKLOAD", (), pass_evidence)
     return (
         GateDecision(

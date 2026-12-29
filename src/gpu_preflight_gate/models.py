@@ -117,10 +117,17 @@ class PcieDeviceRecord:
     sta_width: int
     aer_uncorrectable_flags: tuple[str, ...] = ()
     aer_correctable_flags: tuple[str, ...] = ()
+    rev_ff: bool = False
+
+    @property
+    def is_width_downgraded(self) -> bool:
+        return 0 < self.sta_width < self.cap_width
 
     @property
     def is_downgraded(self) -> bool:
-        return self.sta_speed_gts < self.cap_speed_gts or self.sta_width < self.cap_width
+        return not self.rev_ff and (
+            self.sta_speed_gts < self.cap_speed_gts or self.sta_width < self.cap_width
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,6 +143,10 @@ class PcieTelemetry:
     @property
     def aer_uncorrectable_devices(self) -> tuple[PcieDeviceRecord, ...]:
         return tuple(d for d in self.devices if d.aer_uncorrectable_flags)
+
+    @property
+    def rev_ff_devices(self) -> tuple[PcieDeviceRecord, ...]:
+        return tuple(d for d in self.devices if d.rev_ff)
 
 
 @dataclass(frozen=True, slots=True)
@@ -216,6 +227,52 @@ class OpticsTelemetry:
 
 
 @dataclass(frozen=True, slots=True)
+class IbPortRecord:
+    """Single InfiniBand HCA port parsed from ibstat-style output."""
+
+    ca_name: str
+    ca_type: str
+    port_num: int
+    link_layer: str
+    state: str
+    phys_state: str
+    rate_gbps: float | None
+    port_guid: str
+
+
+@dataclass(frozen=True, slots=True)
+class IbFabricTelemetry:
+    """Aggregated InfiniBand fabric enumeration and port link-state telemetry."""
+
+    expected_ib_ports: int | None = None
+    pci_hca_count: int | None = None
+    ports: tuple[IbPortRecord, ...] = ()
+    non_ib_filtered_count: int = 0
+
+    @property
+    def present_ib_ports(self) -> int:
+        return len(self.ports)
+
+    @property
+    def missing_enumeration_count(self) -> int:
+        if self.expected_ib_ports is None:
+            return 0
+        effective_count = min(
+            len(self.ports),
+            self.pci_hca_count if self.pci_hca_count is not None else len(self.ports),
+        )
+        return max(0, self.expected_ib_ports - effective_count)
+
+    @property
+    def down_ports(self) -> tuple[IbPortRecord, ...]:
+        return tuple(
+            p
+            for p in self.ports
+            if p.state.lower() != "active" or p.phys_state.lower() != "linkup"
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class NodeSnapshot:
     """Complete parsed diagnostic snapshot for a single GPU server node."""
 
@@ -227,6 +284,7 @@ class NodeSnapshot:
     bmc: BmcTelemetry
     optics: OpticsTelemetry
     parse_issues: tuple[TelemetryParseIssue, ...] = ()
+    ib_fabric: IbFabricTelemetry = field(default_factory=IbFabricTelemetry)
 
 
 @dataclass(frozen=True, slots=True)
@@ -303,6 +361,7 @@ class GateDecision:
     cooldown_remaining_seconds: int = 0
     flapping_tripped: bool = False
     flapping_count_in_window: int = 0
+    consecutive_repeat_count: int = 1
     clock_skew_detected: bool = False
     rulebook_sha256: str = ""
     input_sha256: str = ""
@@ -337,6 +396,7 @@ class GateDecision:
             "cooldown_remaining_seconds": self.cooldown_remaining_seconds,
             "flapping_tripped": self.flapping_tripped,
             "flapping_count_in_window": self.flapping_count_in_window,
+            "consecutive_repeat_count": self.consecutive_repeat_count,
             "clock_skew_detected": self.clock_skew_detected,
             "rulebook_sha256": self.rulebook_sha256,
             "input_sha256": self.input_sha256,

@@ -6,6 +6,7 @@ Supported inputs per node directory:
 - lspci_vv.txt:     `lspci -vv` PCIe link capability/status & AER error registers
 - ipmi_sel_sdr.txt: `ipmitool sel list` and `ipmitool sdr list` sections
 - ethtool_optics.txt: `ethtool -m` (SFF-8636/CMIS DOM) & link/BER status blocks
+- ib_fabric.txt (optional): `ibstat`-style InfiniBand fabric enumeration & port status
 
 Fail-closed guarantees:
 - Missing, oversized (>10 MiB), unreadable, empty, or malformed files emit
@@ -27,6 +28,8 @@ from gpu_preflight_gate.models import (
     BmcTelemetry,
     GpuDeviceRecord,
     GpuTelemetry,
+    IbFabricTelemetry,
+    IbPortRecord,
     IpmiSdrReading,
     IpmiSelEntry,
     NodeSnapshot,
@@ -51,14 +54,33 @@ REQUIRED_FILES: tuple[tuple[str, str], ...] = (
 _XID_RE = re.compile(
     r"NVRM:\s+Xid\s+\(PCI:(?P<pci>[0-9a-fA-F:.]+)\):\s+(?P<code_num>\d+)"
 )
+_TRUNCATION_MARKERS: tuple[str, ...] = (
+    "[INCOMPLETE OUTPUT",
+    "PACKAGING IN PROGRESS",
+    "COMMAND TIMED OUT",
+    "TRUNCATED",
+    "CORRUPT",
+)
 _LSPCI_HEADER_RE = re.compile(
     r"^(?P<bdf>(?:[0-9a-fA-F]{4}:)?[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7])\s+(?P<desc>.+)$"
 )
+_REV_FF_RE = re.compile(r"\(rev\s+ff\)", re.IGNORECASE)
 _LNKCAP_RE = re.compile(
     r"LnkCap:.*?Speed\s+(?P<speed>\d+(?:\.\d+)?)GT/s.*?Width\s+x(?P<width>\d+)"
 )
 _LNKSTA_RE = re.compile(
-    r"LnkSta:.*?Speed\s+(?P<speed>\d+(?:\.\d+)?)GT/s.*?Width\s+x(?P<width>\d+)"
+    r"LnkSta:.*?Speed\s+(?:(?P<speed>\d+(?:\.\d+)?)GT/s|unknown).*?Width\s+x(?P<width>\d+)",
+    re.IGNORECASE,
+)
+_IB_DIRECTIVE_RE = re.compile(
+    r"^#\s*(?P<key>expected_ib_ports|pci_hca_count)\s*:\s*(?P<val>.*)$",
+    re.IGNORECASE,
+)
+_IB_CA_RE = re.compile(r"^CA\s+'(?P<ca_name>[^']+)'\s*$")
+_IB_PORT_RE = re.compile(r"^Port\s+(?P<port_num>\d+)\s*:\s*$")
+_IB_RATE_RE = re.compile(
+    r"^(?P<rate>[+-]?(?:[0-9]+(?:\.[0-9]+)?|nan|inf))\b",
+    re.IGNORECASE,
 )
 _AER_FLAG_RE = re.compile(r"([A-Za-z0-9_]+)\+")
 _OPTICS_IFACE_RE = re.compile(r"^===\s*Interface:\s*(?P<iface>[A-Za-z0-9_.:-]+)\s*===$")
@@ -164,6 +186,9 @@ def parse_nvidia_smi(
                 message="nvidia-smi output is empty; cannot verify GPU inventory or ECC health",
             )
         )
+        return ()
+
+    if len(lines) == 1 and lines[0].lower() == "no devices were found":
         return ()
 
     for line_no, line in enumerate(lines, start=1):
@@ -275,12 +300,12 @@ def parse_dmesg_xid(
                     raw_line=line,
                 )
             )
-        elif "TRUNCATED" in line.upper() or "CORRUPT" in line.upper():
+        elif any(marker in line.upper() for marker in _TRUNCATION_MARKERS):
             issues.append(
                 TelemetryParseIssue(
                     source_file=source_file,
                     subsystem="gpu",
-                    message=f"Line {line_no}: telemetry stream corruption marker detected ({line!r})",
+                    message=f"Line {line_no}: telemetry stream corruption/truncation marker detected ({line!r})",
                 )
             )
     return tuple(events)
@@ -341,6 +366,20 @@ def parse_lspci_vv(
 
     devices: list[PcieDeviceRecord] = []
     for bdf, desc, body in blocks:
+        if _REV_FF_RE.search(desc):
+            devices.append(
+                PcieDeviceRecord(
+                    bdf=bdf,
+                    description=desc,
+                    cap_speed_gts=0.0,
+                    cap_width=0,
+                    sta_speed_gts=0.0,
+                    sta_width=0,
+                    rev_ff=True,
+                )
+            )
+            continue
+
         cap_speed: float | None = None
         cap_width: int | None = None
         sta_speed: float | None = None
@@ -365,7 +404,12 @@ def parse_lspci_vv(
             elif ln.startswith("LnkSta:"):
                 m = _LNKSTA_RE.search(ln)
                 if m:
-                    sta_speed = _parse_finite_float(m.group("speed"), "sta_speed")
+                    raw_speed = m.group("speed")
+                    sta_speed = (
+                        _parse_finite_float(raw_speed, "sta_speed")
+                        if raw_speed is not None
+                        else 0.0
+                    )
                     sta_width = int(m.group("width"))
                 else:
                     issues.append(
@@ -786,6 +830,291 @@ def parse_ethtool_optics(
     return OpticsTelemetry(ports=tuple(ports))
 
 
+def _is_zero_guid(guid: str) -> bool:
+    cleaned = guid.strip().lower().removeprefix("0x")
+    cleaned = cleaned.replace(":", "").replace("-", "")
+    return bool(cleaned) and all(ch == "0" for ch in cleaned)
+
+
+def parse_ib_fabric(
+    text: str, issues: list[TelemetryParseIssue], source_file: str = "ib_fabric.txt"
+) -> IbFabricTelemetry:
+    """Parse optional ibstat-style InfiniBand fabric telemetry.
+
+    Filters out non-InfiniBand ports (e.g., Ethernet 400G adapters) so they never
+    inflate InfiniBand port counts, while failing closed on truncation markers,
+    duplicate non-zero Port GUIDs, malformed headers/counts, pci_hca_count < IB
+    ports, or missing CA blocks.
+    """
+    expected_ib_ports: int | None = None
+    pci_hca_count: int | None = None
+
+    ca_blocks: list[dict[str, object]] = []
+    current_ca: dict[str, object] | None = None
+    current_port: dict[str, object] | None = None
+
+    for line_no, raw in enumerate(text.splitlines(), start=1):
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        upper = stripped.upper()
+        if any(marker in upper for marker in _TRUNCATION_MARKERS):
+            issues.append(
+                TelemetryParseIssue(
+                    source_file=source_file,
+                    subsystem="ib_fabric",
+                    message=(
+                        f"Line {line_no}: telemetry truncation/corruption marker detected ({stripped!r})"
+                    ),
+                )
+            )
+            continue
+
+        if stripped.startswith("#"):
+            dm = _IB_DIRECTIVE_RE.match(stripped)
+            if dm:
+                key = dm.group("key").lower()
+                raw_val = dm.group("val").strip()
+                try:
+                    parsed_val = int(raw_val)
+                    if parsed_val < 0:
+                        raise ValueError("negative count")
+                except ValueError:
+                    issues.append(
+                        TelemetryParseIssue(
+                            source_file=source_file,
+                            subsystem="ib_fabric",
+                            message=f"Line {line_no}: malformed {key} directive ({stripped!r})",
+                        )
+                    )
+                    continue
+                if key == "expected_ib_ports":
+                    if expected_ib_ports is not None:
+                        issues.append(
+                            TelemetryParseIssue(
+                                source_file=source_file,
+                                subsystem="ib_fabric",
+                                message=f"Line {line_no}: duplicate expected_ib_ports directive",
+                            )
+                        )
+                    else:
+                        expected_ib_ports = parsed_val
+                else:
+                    if pci_hca_count is not None:
+                        issues.append(
+                            TelemetryParseIssue(
+                                source_file=source_file,
+                                subsystem="ib_fabric",
+                                message=f"Line {line_no}: duplicate pci_hca_count directive",
+                            )
+                        )
+                    else:
+                        pci_hca_count = parsed_val
+            continue
+
+        ca_match = _IB_CA_RE.match(stripped)
+        if ca_match:
+            current_ca = {
+                "ca_name": ca_match.group("ca_name").strip(),
+                "ca_type": "",
+                "ports": [],
+            }
+            ca_blocks.append(current_ca)
+            current_port = None
+            continue
+
+        if current_ca is None:
+            issues.append(
+                TelemetryParseIssue(
+                    source_file=source_file,
+                    subsystem="ib_fabric",
+                    message=f"Line {line_no}: unrecognized content before first CA block ({stripped!r})",
+                )
+            )
+            continue
+
+        port_match = _IB_PORT_RE.match(stripped)
+        if port_match:
+            current_port = {
+                "port_num": int(port_match.group("port_num")),
+                "state": "",
+                "phys_state": "",
+                "rate_gbps": None,
+                "link_layer": "",
+                "port_guid": "",
+            }
+            ports_list = current_ca["ports"]
+            assert isinstance(ports_list, list)
+            ports_list.append(current_port)
+            continue
+
+        key, sep, val = stripped.partition(":")
+        if not sep:
+            issues.append(
+                TelemetryParseIssue(
+                    source_file=source_file,
+                    subsystem="ib_fabric",
+                    message=f"Line {line_no}: malformed ibstat key/value line ({stripped!r})",
+                )
+            )
+            continue
+
+        key_low = key.strip().lower()
+        val_clean = val.strip()
+        if current_port is None:
+            if key_low == "ca type":
+                current_ca["ca_type"] = val_clean
+        else:
+            if key_low == "state":
+                current_port["state"] = val_clean
+            elif key_low == "physical state":
+                current_port["phys_state"] = val_clean
+            elif key_low == "link layer":
+                current_port["link_layer"] = val_clean
+            elif key_low == "port guid":
+                current_port["port_guid"] = val_clean
+            elif key_low == "rate":
+                rm = _IB_RATE_RE.match(val_clean)
+                if not rm:
+                    issues.append(
+                        TelemetryParseIssue(
+                            source_file=source_file,
+                            subsystem="ib_fabric",
+                            message=f"Line {line_no}: invalid Rate value ({stripped!r})",
+                        )
+                    )
+                    continue
+                try:
+                    rate_val = _parse_finite_float(rm.group("rate"), "rate_gbps")
+                    if rate_val < 0.0:
+                        raise ValueError("negative rate")
+                    current_port["rate_gbps"] = rate_val
+                except ValueError as exc:
+                    issues.append(
+                        TelemetryParseIssue(
+                            source_file=source_file,
+                            subsystem="ib_fabric",
+                            message=f"Line {line_no}: invalid Rate value ({exc})",
+                        )
+                    )
+
+    if not ca_blocks:
+        issues.append(
+            TelemetryParseIssue(
+                source_file=source_file,
+                subsystem="ib_fabric",
+                message="ib_fabric.txt contains zero recognizable CA blocks",
+            )
+        )
+        return IbFabricTelemetry(
+            expected_ib_ports=expected_ib_ports,
+            pci_hca_count=pci_hca_count,
+        )
+
+    ib_ports: list[IbPortRecord] = []
+    non_ib_filtered = 0
+    seen_ib_guids: set[str] = set()
+
+    for block in ca_blocks:
+        ca_name = str(block["ca_name"])
+        ca_type = str(block["ca_type"])
+        raw_ports = block["ports"]
+        assert isinstance(raw_ports, list)
+        if not raw_ports:
+            issues.append(
+                TelemetryParseIssue(
+                    source_file=source_file,
+                    subsystem="ib_fabric",
+                    message=f"CA '{ca_name}' contains zero Port blocks",
+                )
+            )
+            continue
+
+        for p in raw_ports:
+            assert isinstance(p, dict)
+            port_num = int(p["port_num"])
+            state = str(p["state"])
+            phys_state = str(p["phys_state"])
+            link_layer = str(p["link_layer"])
+            port_guid = str(p["port_guid"])
+            rate_gbps = p["rate_gbps"]
+
+            missing_fields = [
+                fname
+                for fname, fval in (
+                    ("State", state),
+                    ("Physical state", phys_state),
+                    ("Link layer", link_layer),
+                    ("Port GUID", port_guid),
+                )
+                if not fval
+            ]
+            if missing_fields:
+                issues.append(
+                    TelemetryParseIssue(
+                        source_file=source_file,
+                        subsystem="ib_fabric",
+                        message=(
+                            f"CA '{ca_name}' Port {port_num}: missing required field(s) "
+                            f"{', '.join(missing_fields)}"
+                        ),
+                    )
+                )
+                continue
+
+            if link_layer.lower() != "infiniband":
+                non_ib_filtered += 1
+                continue
+
+            norm_guid = port_guid.strip().lower()
+            if not _is_zero_guid(norm_guid):
+                if norm_guid in seen_ib_guids:
+                    issues.append(
+                        TelemetryParseIssue(
+                            source_file=source_file,
+                            subsystem="ib_fabric",
+                            message=(
+                                f"CA '{ca_name}' Port {port_num}: duplicate non-zero Port GUID "
+                                f"{port_guid} across InfiniBand ports"
+                            ),
+                        )
+                    )
+                    continue
+                seen_ib_guids.add(norm_guid)
+
+            ib_ports.append(
+                IbPortRecord(
+                    ca_name=ca_name,
+                    ca_type=ca_type,
+                    port_num=port_num,
+                    link_layer=link_layer,
+                    state=state,
+                    phys_state=phys_state,
+                    rate_gbps=float(rate_gbps) if rate_gbps is not None else None,
+                    port_guid=port_guid,
+                )
+            )
+
+    if pci_hca_count is not None and pci_hca_count < len(ib_ports):
+        issues.append(
+            TelemetryParseIssue(
+                source_file=source_file,
+                subsystem="ib_fabric",
+                message=(
+                    f"pci_hca_count ({pci_hca_count}) is less than parsed InfiniBand "
+                    f"port count ({len(ib_ports)})"
+                ),
+            )
+        )
+
+    return IbFabricTelemetry(
+        expected_ib_ports=expected_ib_ports,
+        pci_hca_count=pci_hca_count,
+        ports=tuple(ib_ports),
+        non_ib_filtered_count=non_ib_filtered,
+    )
+
+
 def load_node_snapshot(node_dir: Path, expected_gpu_count: int = 8) -> NodeSnapshot:
     """Load and parse a complete node diagnostic bundle from disk."""
     node_dir = node_dir.resolve()
@@ -802,6 +1131,17 @@ def load_node_snapshot(node_dir: Path, expected_gpu_count: int = 8) -> NodeSnaps
         hasher.update(b"\x00")
         hasher.update((raw if raw is not None else "<MISSING>").encode("utf-8"))
         hasher.update(b"\x00")
+
+    ib_fabric = IbFabricTelemetry()
+    ib_path = node_dir / "ib_fabric.txt"
+    if ib_path.exists():
+        ib_raw = _read_text_safe(ib_path, "ib_fabric", issues)
+        hasher.update(b"ib_fabric.txt")
+        hasher.update(b"\x00")
+        hasher.update((ib_raw if ib_raw is not None else "<MISSING>").encode("utf-8"))
+        hasher.update(b"\x00")
+        if ib_raw is not None:
+            ib_fabric = parse_ib_fabric(ib_raw, issues)
 
     gpu_devices = (
         parse_nvidia_smi(contents["nvidia_smi.txt"], issues)
@@ -842,4 +1182,5 @@ def load_node_snapshot(node_dir: Path, expected_gpu_count: int = 8) -> NodeSnaps
         bmc=bmc,
         optics=optics,
         parse_issues=tuple(issues),
+        ib_fabric=ib_fabric,
     )

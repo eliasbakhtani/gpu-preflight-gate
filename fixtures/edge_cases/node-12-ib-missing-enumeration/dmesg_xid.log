@@ -1,0 +1,3 @@
+# Synthetic Linux kernel dmesg NVRM excerpt (public format)
+[   12.401822] nvidia-nvlink: Nvlink Core is being initialized, major device number 234
+[   14.118004] NVRM: loading NVIDIA UNIX Open Kernel Module (synthetic test fixture)
