@@ -1,6 +1,6 @@
 # gpu-preflight-gate
 
-`gpu-preflight-gate` parses local `nvidia-smi`, kernel Xid (`dmesg`), `lspci -vv`, `ipmitool` SEL/SDR, and `ethtool -m` optical DOM/BER dumps against a schema-validated TOML rulebook and returns pass, remediation, or escalation decisions with exit codes. Requires Python 3.11+ (stdlib only) and stores cooldown, flapping, and clock-skew state in SQLite WAL.
+If a bad PCIe link or dropped GPU slips into a multi-hour burn-in, you lose the whole test slot. Naive triage scripts that act on the first matching rule also misroute correlated faults — telling someone to swap a GPU when a bad PSU or riser knocked out PCIe, GPU, and optics together. This checks five local diagnostic dumps (`nvidia-smi`, `dmesg` Xid, `lspci -vv`, `ipmitool` SEL/SDR, `ethtool -m`) against a TOML rulebook before burn-in and refuses to auto-act when subsystems disagree. Python 3.11+ stdlib only, with cooldown and flapping state in SQLite WAL.
 
 Architecture note: [eliasbakhtani.github.io/gpu-preflight-gate](https://eliasbakhtani.github.io/gpu-preflight-gate/)
 
@@ -174,6 +174,12 @@ Any exit code of `10`, `20`, or `2` marks the unit failed and prevents `gpu-burn
 - State transitions execute inside a single SQLite WAL `BEGIN IMMEDIATE` transaction (`busy_timeout=5000`), avoiding check-then-act races across parallel workers.
 - Cooldowns and flapping counters are keyed by `(node_id, fingerprint, execution_mode)` so `DRY_RUN` polling never suppresses a subsequent `--execute` run, and once `ESCALATE_FLAPPING_NODE` trips, cooldown-suppressed repeats preserve `ESCALATE_HUMAN`.
 - Parsers cap input files at 10 MiB, reject `NaN`/`Inf` floats and `[N/A]`/`[Not Supported]` tokens, ignore deasserted IPMI SEL entries, and match `(?<!non-)critical` so `Non-critical` sensors do not trigger critical faults.
+
+## Known limitations
+
+- Idle PCIe ASPM/P8 can drop `LnkSta` speed below `LnkCap` without a hardware fault; separating width downgrades from idle speed drops is tracked in issues.
+- `lspci -vv` parsing expects GPU endpoint blocks with `LnkCap`/`LnkSta` rather than full-host captures containing bridges or VGA devices.
+- `dmesg` Xid parsing does not scope by boot ID or journal cursor yet, and `nvidia-smi` input expects flat CSV rather than `-q` volatile vs. aggregate ECC fields.
 
 ## Layout
 
