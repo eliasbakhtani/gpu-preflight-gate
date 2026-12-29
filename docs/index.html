@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gpu-preflight-gate — Architecture Note</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --surface: #f8fafc;
+    --border: #e2e8f0;
+    --border-strong: #cbd5e1;
+    --ink: #0f172a;
+    --muted: #475569;
+    --accent: #0f766e;
+    --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--sans);
+    background: var(--bg);
+    color: var(--ink);
+    line-height: 1.55;
+    font-size: 15px;
+  }
+  .wrap {
+    max-width: 920px;
+    margin: 0 auto;
+    padding: 40px 24px 56px;
+  }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 12px;
+    border-bottom: 1px solid var(--border-strong);
+    padding-bottom: 16px;
+    margin-bottom: 24px;
+  }
+  header h1 {
+    font-family: var(--mono);
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  header a {
+    color: var(--accent);
+    text-decoration: none;
+    font-size: 14px;
+    font-family: var(--mono);
+  }
+  header a:hover { text-decoration: underline; }
+  .lead {
+    color: var(--muted);
+    margin-bottom: 28px;
+    max-width: 74ch;
+  }
+  h2 {
+    font-size: 16px;
+    font-weight: 700;
+    margin: 28px 0 12px;
+    padding-bottom: 4px;
+    border-bottom: 1px solid var(--border);
+  }
+  .diagram {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface);
+    padding: 14px;
+    overflow-x: auto;
+  }
+  pre {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 14px 16px;
+    overflow-x: auto;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--ink);
+  }
+  code {
+    font-family: var(--mono);
+    font-size: 0.9em;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 1px 4px;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 20px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13.5px;
+  }
+  th, td {
+    text-align: left;
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th {
+    background: var(--surface);
+    font-weight: 600;
+  }
+  ul {
+    padding-left: 20px;
+    color: var(--ink);
+  }
+  li {
+    margin-bottom: 8px;
+    font-size: 14px;
+  }
+  .meta {
+    margin-top: 8px;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  footer {
+    margin-top: 36px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  footer a { color: var(--accent); text-decoration: none; }
+  footer a:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>gpu-preflight-gate</h1>
+      <a href="https://github.com/eliasbakhtani/gpu-preflight-gate">github.com/eliasbakhtani/gpu-preflight-gate</a>
+    </header>
+
+    <p class="lead">
+      Offline fail-closed pre-flight gate for multi-GPU server nodes. It parses
+      <code>nvidia-smi</code>, kernel Xid (<code>dmesg</code>), <code>lspci -vv</code>,
+      <code>ipmitool</code> SEL/SDR, and <code>ethtool -m</code> optical DOM/BER text files against
+      a schema-validated TOML rulebook and records decisions in SQLite WAL. Python 3.11+, stdlib only.
+    </p>
+
+    <h2>Pipeline</h2>
+    <div class="diagram">
+      <svg viewBox="0 0 860 132" width="100%" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="gpu-preflight-gate pipeline">
+        <defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+          </marker>
+        </defs>
+
+        <rect x="8" y="24" width="152" height="84" rx="6" fill="#ffffff" stroke="#94a3b8"/>
+        <text x="84" y="48" text-anchor="middle" font-size="12" font-weight="600" fill="#0f172a">Telemetry Bundle</text>
+        <text x="84" y="66" text-anchor="middle" font-size="10.5" fill="#475569">nvidia-smi, dmesg Xid,</text>
+        <text x="84" y="81" text-anchor="middle" font-size="10.5" fill="#475569">lspci -vv, ipmitool,</text>
+        <text x="84" y="96" text-anchor="middle" font-size="10.5" fill="#475569">ethtool -m DOM/BER</text>
+
+        <line x1="160" y1="66" x2="188" y2="66" stroke="#475569" stroke-width="1.3" marker-end="url(#arr)"/>
+
+        <rect x="190" y="24" width="140" height="84" rx="6" fill="#ffffff" stroke="#94a3b8"/>
+        <text x="260" y="52" text-anchor="middle" font-size="12" font-weight="600" fill="#0f172a">Bounded Parsers</text>
+        <text x="260" y="71" text-anchor="middle" font-size="10.5" fill="#475569">10 MiB file cap</text>
+        <text x="260" y="86" text-anchor="middle" font-size="10.5" fill="#475569">finite float checks</text>
+
+        <line x1="330" y1="66" x2="358" y2="66" stroke="#475569" stroke-width="1.3" marker-end="url(#arr)"/>
+
+        <rect x="360" y="12" width="174" height="108" rx="6" fill="#ffffff" stroke="#0f766e" stroke-width="1.4"/>
+        <text x="447" y="32" text-anchor="middle" font-size="12" font-weight="600" fill="#0f766e">Fail-Closed Gates</text>
+        <text x="447" y="51" text-anchor="middle" font-size="10.5" fill="#0f172a">1. Complete parse</text>
+        <text x="447" y="69" text-anchor="middle" font-size="10.5" fill="#0f172a">2. Xid &amp; BMC allowlist</text>
+        <text x="447" y="87" text-anchor="middle" font-size="10.5" fill="#0f172a">3. Single fault group</text>
+        <text x="447" y="105" text-anchor="middle" font-size="10" fill="#475569">rulebook.toml (SHA-256)</text>
+
+        <line x1="534" y1="66" x2="562" y2="66" stroke="#475569" stroke-width="1.3" marker-end="url(#arr)"/>
+
+        <rect x="564" y="24" width="144" height="84" rx="6" fill="#ffffff" stroke="#94a3b8"/>
+        <text x="636" y="48" text-anchor="middle" font-size="12" font-weight="600" fill="#0f172a">SQLite WAL Store</text>
+        <text x="636" y="67" text-anchor="middle" font-size="10.5" fill="#475569">BEGIN IMMEDIATE</text>
+        <text x="636" y="82" text-anchor="middle" font-size="10.5" fill="#475569">cooldown + flapping</text>
+        <text x="636" y="97" text-anchor="middle" font-size="10.5" fill="#475569">clock-skew guard</text>
+
+        <line x1="708" y1="38" x2="736" y2="30" stroke="#475569" stroke-width="1.2" marker-end="url(#arr)"/>
+        <line x1="708" y1="66" x2="736" y2="66" stroke="#475569" stroke-width="1.2" marker-end="url(#arr)"/>
+        <line x1="708" y1="94" x2="736" y2="102" stroke="#475569" stroke-width="1.2" marker-end="url(#arr)"/>
+
+        <rect x="738" y="14" width="114" height="28" rx="5" fill="#f0fdf4" stroke="#86efac"/>
+        <text x="795" y="32" text-anchor="middle" font-size="10.5" font-weight="600" fill="#166534">PASS (exit 0)</text>
+
+        <rect x="738" y="52" width="114" height="28" rx="5" fill="#fffbeb" stroke="#fcd34d"/>
+        <text x="795" y="70" text-anchor="middle" font-size="10.5" font-weight="600" fill="#92400e">ACTION (exit 10)</text>
+
+        <rect x="738" y="90" width="114" height="28" rx="5" fill="#fef2f2" stroke="#fca5a5"/>
+        <text x="795" y="108" text-anchor="middle" font-size="10.5" font-weight="600" fill="#991b1b">ESCALATE (exit 20)</text>
+      </svg>
+    </div>
+
+    <h2>Sample output</h2>
+    <p class="meta"><code>gpu-preflight-gate demo --show-cooldown</code> (exit code <code>20</code>):</p>
+    <pre>=== PASS 1 (T+0s: Initial Fleet Pre-Flight Gate) ===
+GPU PRE-FLIGHT GATE REPORT | Nodes: 9 | PASS: 1 | ACTION: 5 | ESCALATE_HUMAN: 3 | COOLDOWN_SUPPRESSED: 0
+========================================================================================================
+NODE                         | VERDICT            | RECOMMENDED ACTION                     | CONF | GATE FLAGS | TOP SIGNAL                                                          
+-----------------------------+--------------------+----------------------------------------+------+------------+---------------------------------------------------------------------
+node-01-healthy              | PASS               | READY_FOR_WORKLOAD                     | 1.00 | DRY_RUN    | GPUs enumerated: 8/8, 0 Xid events, 0 uncorrected ECC               
+node-02-xid48-dbe            | ACTION_RECOMMENDED | QUARANTINE_DRAIN_AND_RMA_GPU           | 0.99 | DRY_RUN    | Kernel Xid 48 on PCI 0000:5b:00                                     
+node-03-pcie-downgrade       | ACTION_RECOMMENDED | RESEAT_AND_RETEST_PCIE_SLOT            | 0.91 | DRY_RUN    | PCIe 0000:3b:00.0: LnkCap 32GT/s x16 -&gt; LnkSta 16GT/s x8            
+node-04-optical-dom-ber      | ACTION_RECOMMENDED | CLEAN_OR_REPLACE_OPTIC_AND_LINK_RETEST | 0.92 | DRY_RUN    | Optic eth_fab2: min_rx=-14.82 dBm (limit -12.0 dBm), rx_low_alarm...
+node-05-ipmi-psu-thermal     | ACTION_RECOMMENDED | ESCALATE_FACILITY_AND_POWER_CHECK      | 0.95 | DRY_RUN    | BMC power fault: SEL[103] Power Supply PSU2_Status: Power Supply ...
+node-06-multi-fault-conflict | ESCALATE_HUMAN     | ESCALATE_MULTI_FAULT_CONFLICT          | 0.00 | DRY_RUN    | Conflicting/multi-subsystem matches: gpu-xid79-fallen-off-bus (gp...
+node-07-unknown-xid          | ESCALATE_HUMAN     | ESCALATE_UNKNOWN_FAULT                 | 0.00 | DRY_RUN    | Unrecognized NVIDIA Xid code(s) outside rulebook allowlist: [149]   
+node-08-corrupt-telemetry    | ESCALATE_HUMAN     | ESCALATE_INCOMPLETE_TELEMETRY          | 0.00 | DRY_RUN    | [gpu:nvidia_smi.txt] Line 2: expected 8 CSV columns, got 3 ('1, 0...
+node-09-transient-xid31      | ACTION_RECOMMENDED | RESET_GPU_AND_RECHECK                  | 0.84 | DRY_RUN    | Kernel Xid 31 on PCI 0000:1b:00                                     
+
+=== PASS 2 (T+60s: Re-run Demonstrating SQLite WAL Cooldown Dedup) ===
+GPU PRE-FLIGHT GATE REPORT | Nodes: 9 | PASS: 1 | ACTION: 5 | ESCALATE_HUMAN: 3 | COOLDOWN_SUPPRESSED: 8
+========================================================================================================
+NODE                         | VERDICT            | RECOMMENDED ACTION                     | CONF | GATE FLAGS              | TOP SIGNAL                                                          
+-----------------------------+--------------------+----------------------------------------+------+-------------------------+---------------------------------------------------------------------
+node-01-healthy              | PASS               | READY_FOR_WORKLOAD                     | 1.00 | DRY_RUN                 | GPUs enumerated: 8/8, 0 Xid events, 0 uncorrected ECC               
+node-02-xid48-dbe            | ACTION_RECOMMENDED | QUARANTINE_DRAIN_AND_RMA_GPU           | 0.99 | DRY_RUN,COOLDOWN(3540s) | Kernel Xid 48 on PCI 0000:5b:00                                     
+node-03-pcie-downgrade       | ACTION_RECOMMENDED | RESEAT_AND_RETEST_PCIE_SLOT            | 0.91 | DRY_RUN,COOLDOWN(1740s) | PCIe 0000:3b:00.0: LnkCap 32GT/s x16 -&gt; LnkSta 16GT/s x8            
+node-04-optical-dom-ber      | ACTION_RECOMMENDED | CLEAN_OR_REPLACE_OPTIC_AND_LINK_RETEST | 0.92 | DRY_RUN,COOLDOWN(1140s) | Optic eth_fab2: min_rx=-14.82 dBm (limit -12.0 dBm), rx_low_alarm...
+node-05-ipmi-psu-thermal     | ACTION_RECOMMENDED | ESCALATE_FACILITY_AND_POWER_CHECK      | 0.95 | DRY_RUN,COOLDOWN(1740s) | BMC power fault: SEL[103] Power Supply PSU2_Status: Power Supply ...
+node-06-multi-fault-conflict | ESCALATE_HUMAN     | ESCALATE_MULTI_FAULT_CONFLICT          | 0.00 | DRY_RUN,COOLDOWN(1740s) | Conflicting/multi-subsystem matches: gpu-xid79-fallen-off-bus (gp...
+node-07-unknown-xid          | ESCALATE_HUMAN     | ESCALATE_UNKNOWN_FAULT                 | 0.00 | DRY_RUN,COOLDOWN(1740s) | Unrecognized NVIDIA Xid code(s) outside rulebook allowlist: [149]   
+node-08-corrupt-telemetry    | ESCALATE_HUMAN     | ESCALATE_INCOMPLETE_TELEMETRY          | 0.00 | DRY_RUN,COOLDOWN(840s)  | [gpu:nvidia_smi.txt] Line 2: expected 8 CSV columns, got 3 ('1, 0...
+node-09-transient-xid31      | ACTION_RECOMMENDED | RESET_GPU_AND_RECHECK                  | 0.84 | DRY_RUN,COOLDOWN(840s)  | Kernel Xid 31 on PCI 0000:1b:00                                     </pre>
+
+    <div class="grid">
+      <div>
+        <h2>Exit codes</h2>
+        <table>
+          <thead>
+            <tr><th>Code</th><th>Meaning</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>0</code></td><td>All evaluated nodes returned <code>PASS</code>.</td></tr>
+            <tr><td><code>10</code></td><td>One or more nodes returned <code>ACTION_RECOMMENDED</code>.</td></tr>
+            <tr><td><code>20</code></td><td>One or more nodes returned <code>ESCALATE_HUMAN</code>.</td></tr>
+            <tr><td><code>2</code></td><td>CLI usage, missing path, or rulebook validation error.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div>
+        <h2>Benchmark (100 nodes)</h2>
+        <table>
+          <thead>
+            <tr><th>Metric</th><th>Value</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Total wall time</td><td><code>334.35 ms</code></td></tr>
+            <tr><td>Throughput</td><td><code>299.1 nodes/sec</code></td></tr>
+            <tr><td>Latency p50 / p95 / p99</td><td><code>3.23 / 4.05 / 6.23 ms</code></td></tr>
+          </tbody>
+        </table>
+        <p class="meta">Measured with <code>scripts/bench_fleet.py</code> on Python 3.13 (cached local fixture reads + parse + rule eval + SQLite WAL commit).</p>
+      </div>
+    </div>
+
+    <h2>Design notes</h2>
+    <ul>
+      <li>All rules run before deciding; cross-subsystem matches escalate to <code>ESCALATE_MULTI_FAULT_CONFLICT</code> instead of masking a shared power or riser fault behind priority order.</li>
+      <li>Matches sharing the same <code>fault_group</code> and <code>action</code> merge evidence and increase confidence rather than conflicting.</li>
+      <li><code>node-07-unknown-xid</code> carries Xid <code>149</code> (NVIDIA NVLink <code>NETIR_LINK_EVT</code>), intentionally omitted from <code>rulebook.toml</code> to verify allowlist gating when driver releases outpace rulebooks.</li>
+      <li><code>BEGIN IMMEDIATE</code> transactions in SQLite WAL prevent race conditions across concurrent workers, and cooldowns are partitioned by <code>execution_mode</code> so <code>DRY_RUN</code> polls never block <code>--execute</code>.</li>
+      <li>Once <code>ESCALATE_FLAPPING_NODE</code> trips, cooldown-suppressed repeats keep <code>ESCALATE_HUMAN</code> instead of downgrading to <code>ACTION_RECOMMENDED</code>.</li>
+      <li>Parsers cap files at 10 MiB, reject <code>NaN</code>/<code>Inf</code> and <code>[N/A]</code> tokens, ignore deasserted SEL entries, and guard against <code>Non-critical</code> substring false positives with <code>(?&lt;!non-)critical</code>.</li>
+    </ul>
+
+    <footer>
+      <span>Synthetic fixture data modeled on public CLI documentation. Offline local execution only.</span>
+      <a href="https://github.com/eliasbakhtani/gpu-preflight-gate">Source on GitHub</a>
+    </footer>
+  </div>
+</body>
+</html>
