@@ -1,0 +1,14 @@
+# Synthetic ipmitool sel list & sdr list output (public IPMI 2.0 format)
+[SEL]
+ 101 | 12/24/2026 | 08:10:02 | Temperature Inlet_Temp | Upper Non-critical going high | Asserted
+ 102 | 12/24/2026 | 08:12:44 | Temperature Inlet_Temp | Upper Non-critical going high | Deasserted
+ 103 | 12/24/2026 | 17:42:11 | Power Supply PSU2_Status | Power Supply Failure detected / Redundancy Lost | Asserted
+ 104 | 12/24/2026 | 17:43:05 | Temperature Inlet_Temp | Upper Critical going high | Asserted
+
+[SDR]
+Inlet_Temp       | 47 degrees C | cr
+Outlet_Temp      | 38 degrees C | ok
+PSU1_Status      | 0x01         | ok
+PSU2_Status      | 0x02         | cr
+Fan1_Tach        | 7200 RPM     | ok
+Fan2_Tach        | 7150 RPM     | ok

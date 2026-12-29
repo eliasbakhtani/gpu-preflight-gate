@@ -1,0 +1,4 @@
+# Synthetic Linux kernel dmesg NVRM excerpt (public format)
+[   12.401822] nvidia-nvlink: Nvlink Core is being initialized, major device number 234
+[   14.118004] NVRM: loading NVIDIA UNIX Open Kernel Module (synthetic test fixture)
+[  918.442019] NVRM: Xid (PCI:0000:1b:00): 31, pid=18422, name=synthetic_bench, Ch 00000018, intr 00000000. MMU Fault: ENGINE GRAPHICS GPCCLIENT_T1_0 faulted.

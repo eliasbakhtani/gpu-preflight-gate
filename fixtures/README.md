@@ -1,0 +1,27 @@
+# Synthetic Telemetry Fixtures
+
+Every file under `fixtures/fleet/` is synthetic test data written using publicly documented CLI and specification formats:
+
+| File | Public Format Reference |
+| --- | --- |
+| `nvidia_smi.txt` | `nvidia-smi --query-gpu=... --format=csv,noheader,nounits` |
+| `dmesg_xid.log` | NVIDIA Xid Errors documentation (`NVRM: Xid (PCI:...): <code>`) |
+| `lspci_vv.txt` | Linux `pciutils` (`lspci -vv`) PCIe `LnkCap`/`LnkSta` and AER `UESta`/`CESta` output |
+| `ipmi_sel_sdr.txt` | IPMI 2.0 / `ipmitool sel list` and `ipmitool sdr list` output format |
+| `ethtool_optics.txt` | Linux `ethtool -m` (SFF-8636 / CMIS DOM power, alarms, temperature) and link/BER summary format |
+
+No production logs, hostnames, serial numbers, or customer topologies appear in these fixtures.
+
+## Scenario Matrix
+
+| Node | Synthetic Condition | Expected Verdict | Expected Action |
+| --- | --- | --- | --- |
+| `node-01-healthy` | Clean 8-GPU node with a deasserted (cleared) historical SEL entry | `PASS` | `READY_FOR_WORKLOAD` |
+| `node-02-xid48-dbe` | Xid 48 DBE, 2 uncorrected ECC errors, and row-remap failure on GPU 2 | `ACTION_RECOMMENDED` | `QUARANTINE_DRAIN_AND_RMA_GPU` |
+| `node-03-pcie-downgrade` | PCIe Gen5 `32GT/s x16` downgraded to `16GT/s x8` with AER CE flags | `ACTION_RECOMMENDED` | `RESEAT_AND_RETEST_PCIE_SLOT` |
+| `node-04-optical-dom-ber` | `eth_fab2` Rx `-14.82 dBm` low alarm, BER `4.2e-4`, and 11 flaps | `ACTION_RECOMMENDED` | `CLEAN_OR_REPLACE_OPTIC_AND_LINK_RETEST` |
+| `node-05-ipmi-psu-thermal` | Active IPMI SEL PSU2 redundancy loss and inlet `47°C` `cr` | `ACTION_RECOMMENDED` | `ESCALATE_FACILITY_AND_POWER_CHECK` |
+| `node-06-multi-fault-conflict` | Xid 79 (7/8 GPUs), PCIe downgrade/AER UE, and optical link down | `ESCALATE_HUMAN` | `ESCALATE_MULTI_FAULT_CONFLICT` |
+| `node-07-unknown-xid` | Valid newer NVLink Xid `149` (`NETIR_LINK_EVT`), intentionally omitted from `rulebook.toml` to verify allowlist gating when driver releases outpace rulebooks | `ESCALATE_HUMAN` | `ESCALATE_UNKNOWN_FAULT` |
+| `node-08-corrupt-telemetry` | Truncated CSV, truncated Xid line, missing `LnkSta`, EEPROM I/O error | `ESCALATE_HUMAN` | `ESCALATE_INCOMPLETE_TELEMETRY` |
+| `node-09-transient-xid31` | Single Xid 31 MMU fault with 0 uncorrected ECC | `ACTION_RECOMMENDED` | `RESET_GPU_AND_RECHECK` |

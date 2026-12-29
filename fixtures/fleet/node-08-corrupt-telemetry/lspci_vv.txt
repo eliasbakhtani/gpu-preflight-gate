@@ -1,0 +1,2 @@
+0000:1b:00.0 3D controller: Generic Synthetic GPU Accelerator
+	LnkCap:	Port #0, Speed 32GT/s, Width x16

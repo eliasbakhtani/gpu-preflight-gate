@@ -1,0 +1,12 @@
+# Synthetic ipmitool sel list & sdr list output (public IPMI 2.0 format)
+[SEL]
+ 101 | 12/24/2026 | 08:10:02 | Temperature Inlet_Temp | Upper Non-critical going high | Asserted
+ 102 | 12/24/2026 | 08:12:44 | Temperature Inlet_Temp | Upper Non-critical going high | Deasserted
+
+[SDR]
+Inlet_Temp       | 24 degrees C | ok
+Outlet_Temp      | 38 degrees C | ok
+PSU1_Status      | 0x01         | ok
+PSU2_Status      | 0x01         | ok
+Fan1_Tach        | 7200 RPM     | ok
+Fan2_Tach        | 7150 RPM     | ok

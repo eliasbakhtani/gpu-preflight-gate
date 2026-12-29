@@ -1,0 +1,3 @@
+# Truncated synthetic nvidia-smi stream
+0, 0000:1b:00.0, 38, 74.0, 0, 0, 0, P0
+1, 0000:3b:00.0, 39
